@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom'
 import { profilesApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
 import { Avatar } from '@/components/Avatar'
+import { PageHeader } from '@/components/PageHeader'
 import { EmptyState, ErrorBox, LoadingBlock } from '@/components/ui'
+import { Button } from '@/components/ui/button'
 import { ProfileFormDialog } from '@/pages/ProfileFormDialog'
 import { timeAgo } from '@/lib/time'
 
@@ -15,20 +17,16 @@ export function ProfilesPage() {
   const enabled = profiles.filter((p) => !p.disabled)
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">执行配置</h1>
-          <div className="page-desc">
-            谁来做任务：模型、供应商和思考强度。同一份配置可以同时跑多个执行，头像保持不变。
-          </div>
-        </div>
-        <div className="head-actions">
-          <button type="button" className="btn btn-primary" onClick={() => setCreateOpen(true)}>
+    <div className="mx-auto max-w-[1100px] px-5 py-5">
+      <PageHeader
+        title="执行配置"
+        description="谁来做任务：模型、供应商和思考强度。同一份配置可以同时跑多个执行，头像保持不变。"
+        actions={
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
             新建执行配置
-          </button>
-        </div>
-      </div>
+          </Button>
+        }
+      />
 
       {query.error ? <ErrorBox error={query.error} onRetry={query.refetch} /> : null}
       {query.loading ? (
@@ -38,37 +36,38 @@ export function ProfilesPage() {
           title="还没有执行配置"
           hint="执行配置决定任务用哪个模型。创建一份之后，就可以在任务里指定它。"
           action={
-            <button type="button" className="btn btn-primary" onClick={() => setCreateOpen(true)}>
+            <Button onClick={() => setCreateOpen(true)}>
               新建执行配置
-            </button>
+            </Button>
           }
         />
       ) : (
-        <div className="rows">
+        <div className="grid gap-3 sm:grid-cols-2">
           {profiles.map((profile) => (
-            <Link key={profile.id} className="row" to={`/profiles/${encodeURIComponent(profile.id)}`}>
-              <Avatar presetId={profile.avatarPresetId} size={34} label={profile.name} />
-              <div className="row-main">
-                <div className="row-title">
-                  <span className="t">{profile.name}</span>
-                  {profile.disabled ? <span className="pill">已停用</span> : null}
+            <Link
+              key={profile.id}
+              className="rounded-xl border border-white/[0.04] bg-card p-4 transition-colors hover:bg-[#222226]"
+              to={`/profiles/${encodeURIComponent(profile.id)}`}
+            >
+              <div className="flex items-center gap-2.5">
+                <Avatar presetId={profile.avatarPresetId} size={36} label={profile.name} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13.5px] font-semibold text-foreground">{profile.name}</div>
+                  <div className="mt-0.5 truncate font-mono text-[11px] text-tertiary-foreground">{profile.providerRef} / {profile.modelId}</div>
                 </div>
-                <div className="row-meta">
-                  <span className="mono">
-                    {profile.providerRef} / {profile.modelId}
-                  </span>
-                  <span>{profile.reasoningEffort ? `思考强度 ${profile.reasoningEffort}` : '思考强度默认'}</span>
-                  <span className="mono muted">修订 r{profile.revision}</span>
-                  <span>创建于 {timeAgo(profile.createdAt)}</span>
-                </div>
+                {profile.disabled ? <span className="pill">已停用</span> : <span className="pill pill-strong">可用</span>}
               </div>
-              <div className="row-aside muted small">{profile.disabled ? '不能用于新任务' : '可用'}</div>
+              <div className="mt-2.5 flex items-center gap-3 text-[11.5px] text-tertiary-foreground">
+                <span>{profile.reasoningEffort ? `思考强度 ${profile.reasoningEffort}` : '思考强度默认'}</span>
+                <span className="mono muted">修订 r{profile.revision}</span>
+                <span className="ml-auto">{timeAgo(profile.createdAt)}</span>
+              </div>
             </Link>
           ))}
         </div>
       )}
       {profiles.length > 0 && enabled.length === 0 ? (
-        <div className="notice-box" style={{ marginTop: 12 }}>
+        <div className="notice-box mt-3">
           执行配置都停用了，新任务不能指定它们。启用一份或新建一份后再使用。
         </div>
       ) : null}

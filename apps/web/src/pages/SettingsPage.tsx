@@ -3,8 +3,13 @@ import { healthApi, projectsApi, sessionApi, tokensApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
 import { getCsrfToken, getRequesterRef, setRequesterRef } from '@/api/session'
 import type { AccessTokenInfo, CreatedToken } from '@/api/types'
+import { PageHeader } from '@/components/PageHeader'
+import { Section } from '@/components/Section'
 import { useToast } from '@/components/Toast'
 import { ErrorBox, Field, IdTag, LoadingBlock } from '@/components/ui'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
 import { formatDateTime } from '@/lib/time'
 import { StorageSettingsPanel } from './StorageSettingsPanel'
 
@@ -32,6 +37,26 @@ const PERMISSION_LABELS: Record<string, string> = {
   'events.read': '查看事件', 'delivery.read': '查看交付与文件',
 }
 
+/** 小粒度的多选开关按钮（项目范围/权限范围）。 */
+function ToggleChip({ pressed, onToggle, title, children }: { pressed: boolean; onToggle: () => void; title?: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      title={title}
+      onClick={onToggle}
+      className={cn(
+        'rounded-full border px-2.5 py-1 text-[12px] transition-colors',
+        pressed
+          ? 'border-primary/60 bg-primary/15 text-[#a5a4fb]'
+          : 'border-white/[0.08] bg-white/[0.03] text-muted-foreground hover:bg-white/[0.07] hover:text-foreground',
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
 export function SettingsPage() {
   const toast = useToast()
   const health = useQuery(() => healthApi.get(), [])
@@ -47,26 +72,20 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="page" style={{ maxWidth: 760 }}>
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">设置</h1>
-          <div className="page-desc">浏览器会话、委托来源与服务信息。</div>
-        </div>
-      </div>
+    <div className="mx-auto max-w-[760px] px-5 py-5">
+      <PageHeader title="设置" description="浏览器会话、委托来源与服务信息。" />
 
-      <section className="panel" aria-label="浏览器会话">
-        <h2 className="section-title">浏览器会话</h2>
+      <Section title="浏览器会话" aria-label="浏览器会话">
         <dl className="kv">
           <dt>配对状态</dt>
           <dd>{hasCsrf ? '已连接，可以操作' : '可以查看数据，需要重新配对才能操作'}</dd>
         </dl>
         {!hasCsrf ? (
-          <div className="notice-box" style={{ marginTop: 8 }}>
+          <div className="notice-box mt-2">
             请重新配对此浏览器，恢复创建、保存等操作。
           </div>
         ) : null}
-      </section>
+      </Section>
 
       <PairingPanel />
 
@@ -74,30 +93,30 @@ export function SettingsPage() {
 
       <StorageSettingsPanel />
 
-      <section className="panel" aria-label="委托来源">
-        <h2 className="section-title">委托来源</h2>
+      <Section title="委托来源" aria-label="委托来源">
         <form onSubmit={saveRequester}>
           <Field
             label="来源标识"
             htmlFor="requester-ref"
             hint="创建任务时记下的来源，用来区分是人在操作，还是外部主代理。"
           >
-            <input
+            <Input
               id="requester-ref"
-              className="input mono"
+              className="font-mono text-[12px]"
               value={requester}
               onChange={(e) => setRequester(e.target.value)}
               required
             />
           </Field>
-          <button type="submit" className="btn" disabled={!requester.trim()}>
-            保存
-          </button>
+          <div className="mt-4">
+            <Button type="submit" variant="secondary" disabled={!requester.trim()}>
+              保存
+            </Button>
+          </div>
         </form>
-      </section>
+      </Section>
 
-      <section className="panel" aria-label="服务信息">
-        <h2 className="section-title">服务信息</h2>
+      <Section title="服务信息" aria-label="服务信息">
         {health.loading ? (
           <LoadingBlock label="正在查询服务…" />
         ) : health.error ? (
@@ -110,7 +129,7 @@ export function SettingsPage() {
             <dd className="mono">{health.data?.runtimeVersion ?? '服务未上报'}</dd>
           </dl>
         )}
-      </section>
+      </Section>
     </div>
   )
 }
@@ -137,8 +156,7 @@ function PairingPanel() {
   }
 
   return (
-    <section className="panel" aria-label="添加另一台浏览器">
-      <h2 className="section-title">添加另一台浏览器</h2>
+    <Section title="添加另一台浏览器" aria-label="添加另一台浏览器">
       <p className="muted small" style={{ marginTop: 0 }}>
         生成一次性配对码，在另一台浏览器打开本服务的相同地址，于配对页输入该码完成配对。
         配对码只能使用一次；生成新码会使之前未使用的配对码失效。
@@ -152,10 +170,12 @@ function PairingPanel() {
           </div>
         </div>
       ) : null}
-      <button type="button" className="btn" onClick={() => void generate()} disabled={busy}>
-        {busy ? '正在生成…' : code ? '重新生成配对码' : '生成配对码'}
-      </button>
-    </section>
+      <div className="mt-4">
+        <Button variant="secondary" onClick={() => void generate()} disabled={busy}>
+          {busy ? '正在生成…' : code ? '重新生成配对码' : '生成配对码'}
+        </Button>
+      </div>
+    </Section>
   )
 }
 
@@ -237,10 +257,7 @@ function TokensPanel() {
   }
 
   return (
-    <section className="panel" aria-label="HTTP 访问令牌">
-      <h2 className="section-title">
-        访问令牌 <span className="count">{tokens.data?.items.length ?? 0}</span>
-      </h2>
+    <Section title="访问令牌" count={tokens.data?.items.length ?? 0} aria-label="HTTP 访问令牌">
       <p className="muted small" style={{ marginTop: 0 }}>
         让外部客户端通过本机 HTTP `/api/v1` 访问指定项目。请求使用
         `Authorization: Bearer`，并受所选项目和操作权限约束。
@@ -255,21 +272,21 @@ function TokensPanel() {
         <ul className="list-plain" style={{ marginBottom: 12 }}>
           {tokens.data.items.map((token) => (
             <li key={token.id}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div className="flex flex-wrap items-center gap-2">
                 <IdTag value={token.id} />
                 <span className="muted small">创建于 {formatDateTime(new Date(token.createdAt).toISOString())}</span>
-                <span style={{ marginLeft: 'auto' }}>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
+                <span className="ml-auto">
+                  <Button
+                    variant="destructive"
+                    size="sm"
                     onClick={() => void revoke(token)}
                     disabled={revokingId === token.id}
                   >
                     {revokingId === token.id ? '正在吊销…' : '吊销'}
-                  </button>
+                  </Button>
                 </span>
               </div>
-              <div className="row-meta" style={{ marginTop: 3 }}>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-tertiary-foreground">
                 项目：
                 {token.projectIds.map((id) => (
                   <span key={id} className="pill">
@@ -277,7 +294,7 @@ function TokensPanel() {
                   </span>
                 ))}
               </div>
-              <div className="row-meta" style={{ marginTop: 3 }}>
+              <div className="mt-1 text-[11.5px] text-tertiary-foreground">
                 {token.permissions.map((permission) => PERMISSION_LABELS[permission] ?? permission).join(' · ')}
               </div>
             </li>
@@ -289,27 +306,26 @@ function TokensPanel() {
       {revokeError ? <ErrorBox error={revokeError} /> : null}
 
       <hr className="divider" />
-      <h3 className="field-label" style={{ marginBottom: 6 }}>
+      <h3 className="mb-1.5 text-[12px] font-medium text-muted-foreground">
         创建令牌
       </h3>
       {created ? (
         <div className="ok-box" role="status" style={{ marginBottom: 10 }}>
           <div style={{ marginBottom: 6 }}>令牌已创建。密钥仅此一次显示，请立即复制并妥善保存：</div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
               readOnly
-              className="input mono"
+              className="min-w-[220px] flex-1 font-mono text-[12px]"
               value={created.token}
               aria-label="新令牌密钥"
               onFocus={(e) => e.target.select()}
-              style={{ flex: 1, minWidth: 220 }}
             />
-            <button type="button" className="btn btn-sm" onClick={() => void copySecret()}>
+            <Button size="sm" variant="secondary" onClick={() => void copySecret()}>
               {copied ? '已复制' : '复制'}
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCreated(null)}>
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setCreated(null)}>
               我已保存
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -318,40 +334,36 @@ function TokensPanel() {
           {projects.data && projects.data.items.length === 0 ? (
             <p className="muted small">还没有项目。请先在任务页创建项目。</p>
           ) : (
-            <div className="chips" role="group" aria-label="选择项目范围">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="选择项目范围">
               {(projects.data?.items ?? []).map((project) => (
-                <button
+                <ToggleChip
                   key={project.id}
-                  type="button"
-                  className="chip"
-                  aria-pressed={selectedProjects.has(project.id)}
-                  onClick={() => setSelectedProjects((prev) => toggleIn(prev, project.id))}
+                  pressed={selectedProjects.has(project.id)}
+                  onToggle={() => setSelectedProjects((prev) => toggleIn(prev, project.id))}
                 >
                   {project.name}
-                </button>
+                </ToggleChip>
               ))}
             </div>
           )}
         </Field>
         <Field label="权限范围" hint="仅授予客户端实际需要的最小权限。">
-          <div style={{ display: 'grid', gap: 6 }}>
+          <div className="grid gap-1.5">
             {TOKEN_PERMISSION_GROUPS.map((group) => (
               <div key={group.label}>
                 <div className="muted small" style={{ marginBottom: 3 }}>
                   {group.label}
                 </div>
-                <div className="chips" role="group" aria-label={`权限：${group.label}`}>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label={`权限：${group.label}`}>
                   {group.permissions.map((permission) => (
-                    <button
+                    <ToggleChip
                       key={permission}
-                      type="button"
-                      className="chip"
                       title={permission}
-                      aria-pressed={selectedPermissions.has(permission)}
-                      onClick={() => setSelectedPermissions((prev) => toggleIn(prev, permission))}
+                      pressed={selectedPermissions.has(permission)}
+                      onToggle={() => setSelectedPermissions((prev) => toggleIn(prev, permission))}
                     >
                       {PERMISSION_LABELS[permission] ?? permission}
-                    </button>
+                    </ToggleChip>
                   ))}
                 </div>
               </div>
@@ -359,16 +371,15 @@ function TokensPanel() {
           </div>
         </Field>
         {createError ? <ErrorBox error={createError} /> : null}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-          <button
+        <div className="mt-4 flex justify-end">
+          <Button
             type="submit"
-            className="btn btn-primary"
             disabled={creating || selectedProjects.size === 0 || selectedPermissions.size === 0}
           >
             {creating ? '正在创建…' : '创建令牌'}
-          </button>
+          </Button>
         </div>
       </form>
-    </section>
+    </Section>
   )
 }

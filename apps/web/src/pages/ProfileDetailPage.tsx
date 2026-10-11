@@ -4,8 +4,11 @@ import { isConflict, profilesApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
 import type { Profile } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
+import { PageHeader } from '@/components/PageHeader'
+import { Section } from '@/components/Section'
 import { useToast } from '@/components/Toast'
 import { EmptyState, ErrorBox, IdTag, LoadingBlock } from '@/components/ui'
+import { Button } from '@/components/ui/button'
 import { ProfileFormDialog } from '@/pages/ProfileFormDialog'
 import { formatDateTime } from '@/lib/time'
 
@@ -42,28 +45,28 @@ export function ProfileDetailPage() {
 
   if (listQuery.loading) {
     return (
-      <div className="page">
+      <div className="mx-auto max-w-[1100px] px-5 py-5">
         <LoadingBlock label="正在加载执行配置…" />
       </div>
     )
   }
   if (listQuery.error) {
     return (
-      <div className="page">
+      <div className="mx-auto max-w-[1100px] px-5 py-5">
         <ErrorBox error={listQuery.error} onRetry={listQuery.refetch} />
       </div>
     )
   }
   if (!profile) {
     return (
-      <div className="page">
+      <div className="mx-auto max-w-[1100px] px-5 py-5">
         <EmptyState
           title="找不到这份执行配置"
           hint="它可能已被删除，或当前会话无权查看。"
           action={
-            <Link className="btn" to="/profiles">
-              返回执行配置
-            </Link>
+            <Button asChild variant="secondary">
+              <Link to="/profiles">返回执行配置</Link>
+            </Button>
           }
         />
       </div>
@@ -73,37 +76,40 @@ export function ProfileDetailPage() {
   const history = historyQuery.data ?? []
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
-          <Avatar presetId={profile.avatarPresetId} size={56} label={profile.name} />
-          <div style={{ minWidth: 0 }}>
-            <h1 className="page-title">{profile.name}</h1>
-            <div className="meta-line">
-              <IdTag value={profile.id} />
-              <span className="mono">修订 r{profile.revision}</span>
-              <span>创建于 {formatDateTime(profile.createdAt)}</span>
-              {profile.disabled ? <span className="pill">已停用</span> : null}
-            </div>
-          </div>
-        </div>
-        <div className="head-actions">
-          <button type="button" className="btn" onClick={() => setDialog('edit')}>
-            编辑
-          </button>
-          <button type="button" className="btn" onClick={() => setDialog('copy')}>
-            复制
-          </button>
-          <button type="button" className="btn" onClick={() => void toggleDisabled()} disabled={busy}>
-            {profile.disabled ? '启用' : '停用'}
-          </button>
-        </div>
-      </div>
+    <div className="mx-auto max-w-[1100px] px-5 py-5">
+      <PageHeader
+        title={
+          <span className="flex items-center gap-3.5">
+            <Avatar presetId={profile.avatarPresetId} size={40} label={profile.name} />
+            <span className="min-w-0">
+              <span className="block truncate">{profile.name}</span>
+              <span className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] font-normal text-tertiary-foreground">
+                <IdTag value={profile.id} />
+                <span className="mono">修订 r{profile.revision}</span>
+                <span>创建于 {formatDateTime(profile.createdAt)}</span>
+                {profile.disabled ? <span className="pill">已停用</span> : null}
+              </span>
+            </span>
+          </span>
+        }
+        actions={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setDialog('edit')}>
+              编辑
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setDialog('copy')}>
+              复制
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => void toggleDisabled()} disabled={busy}>
+              {profile.disabled ? '启用' : '停用'}
+            </Button>
+          </>
+        }
+      />
 
-      <div className="cols">
+      <div className="grid gap-3.5 lg:grid-cols-2">
         <div>
-          <section className="panel" aria-label="行为配置">
-            <h2 className="section-title">行为配置</h2>
+          <Section title="行为配置" aria-label="行为配置">
             <dl className="kv">
               <dt>供应商引用</dt>
               <dd className="mono">{profile.providerRef}</dd>
@@ -118,18 +124,15 @@ export function ProfileDetailPage() {
                 catch { return '配置未记录' }
               })()}</dd>
             </dl>
-            <p className="muted small" style={{ marginBottom: 0 }}>
+            <p className="muted small mb-0">
               修改配置会产生新的修订，此后领取的实例使用新配置；已领取的实例保留各自冻结的配置。
             </p>
             {profile.harnessId !== 'dsh-acp-0.1.7' ? (
               <p className="muted small">这份配置使用其他执行器。当前只支持原生 DSH。</p>
             ) : null}
-          </section>
+          </Section>
 
-          <section className="panel" aria-label="评价履历">
-            <h2 className="section-title">
-              履历 <span className="count">{history.length} 个修订</span>
-            </h2>
+          <Section title="履历" count={history.length} aria-label="评价履历">
             {historyQuery.loading ? (
               <LoadingBlock label="正在加载履历…" />
             ) : historyQuery.error ? (
@@ -143,10 +146,10 @@ export function ProfileDetailPage() {
                 <ul className="list-plain">
                   {[...history].reverse().map((entry) => (
                     <li key={entry.revision}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <span className="mono">修订 r{entry.revision}</span>
                         {entry.revision === profile.revision ? <span className="pill pill-strong">当前配置</span> : null}
-                        <span style={{ marginLeft: 'auto' }}>
+                        <span className="ml-auto">
                           {entry.evaluatedCount > 0 && entry.averageScore !== null ? (
                             <>
                               <strong>{entry.averageScore.toFixed(1)}</strong>
@@ -158,7 +161,7 @@ export function ProfileDetailPage() {
                         </span>
                       </div>
                       {entry.issueIds.length > 0 ? (
-                        <div className="row-meta" style={{ marginTop: 4 }}>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-tertiary-foreground">
                           来自这些任务：
                           {entry.issueIds.map((issueId) => (
                             <Link key={issueId} to={`/issues/${encodeURIComponent(issueId)}`}>
@@ -170,25 +173,24 @@ export function ProfileDetailPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="muted small" style={{ marginBottom: 0 }}>
+                <p className="muted small mb-0">
                   平均分是已评任务的简单平均，每张任务只计最新的有效评价，并能回到那张任务。
                 </p>
               </>
             )}
-          </section>
+          </Section>
         </div>
 
         <div>
-          <section className="panel" aria-label="使用说明">
-            <h2 className="section-title">和任务的关系</h2>
+          <Section title="和任务的关系" aria-label="使用说明">
             <p className="muted small">
               同一份执行配置可以同时跑多个执行，头像和当时冻结的配置都一样，彼此不会混。
               从任务页进入某一次执行；上面的履历也能回到对应任务。
             </p>
-            <p className="muted small" style={{ marginBottom: 0 }}>
+            <p className="muted small mb-0">
               停用后，新任务不能再选它。已经在跑的执行不受影响。
             </p>
-          </section>
+          </Section>
         </div>
       </div>
 

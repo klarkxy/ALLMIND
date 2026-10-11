@@ -1,23 +1,30 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { LayoutGrid, List, Plus, Search } from 'lucide-react'
-import { issuesApi, newIdempotencyKey, profilesApi, projectsApi } from '@/api/client'
-import { useQuery } from '@/api/hooks'
-import { getRequesterRef } from '@/api/session'
-import type { CreateProjectInput, Issue, IssueListItem, Profile, Project, WorkspaceKind } from '@/api/types'
+import { cloneElement, useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react'
+import { Link, useLocation, useNavigate, useOutlet, useSearchParams } from 'react-router-dom'
+import { AnimatePresence, motion } from 'motion/react'
+import { Folder, FolderGit2, LayoutGrid, List, Plus, Search, Settings2, SlidersHorizontal, X } from 'lucide-react'
+import { isConflict, issuesApi, profilesApi, projectsApi } from '@/api/client'
+import { useEventStream } from '@/api/hooks'
+import type { CreateProjectInput, IssueListItem, Profile, Project, WorkspaceKind } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
+import { AnimatedNumber } from '@/components/AnimatedNumber'
+import { CreateIssueDialog } from '@/components/CreateIssueDialog'
 import { Dialog } from '@/components/Dialog'
-import { PlanFields, lines } from '@/components/PlanFields'
 import { useProjectCatalog } from '@/components/ProjectCatalog'
+import { StatusIcon } from '@/components/StatusIcon'
 import { useToast } from '@/components/Toast'
-import { Dot, EmptyState, ErrorBox, Field, LoadingBlock, StatusPill } from '@/components/ui'
+import { EmptyState, ErrorBox, Field, LoadingBlock } from '@/components/ui'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { BOARD_COLUMNS, columnForStatus } from '@/lib/board'
 import { issueBoardMeta } from '@/lib/status'
 import { timeAgo } from '@/lib/time'
-import { useProjectTasks } from '@/lib/useProjectTasks'
+import { cn, shortIssueId } from '@/lib/utils'
 
-const STATUS_FILTERS = [
-  { value: '', label: '全部' },
+const STATUS_OPTIONS = [
   { value: 'queued', label: '排队等待' },
   { value: 'blocked', label: '等待依赖' },
   { value: 'starting', label: '正在启动' },
@@ -27,25 +34,51 @@ const STATUS_FILTERS = [
   { value: 'accepted', label: '已验收' },
   { value: 'failed', label: '执行失败' },
   { value: 'recovery_required', label: '需要恢复' },
-  { value: 'cancelled', label: '已取消' },
 ] as const
+
+const cardSpring = { type: 'spring', stiffness: 420, damping: 34, mass: 0.9 } as const
+
+/** 「需要你」列里每种状态的小色条与卡片主按钮。 */
+const ATTENTION_CHIP: Record<string, { label: string; cls: string; action: string; to: string }> = {
+  awaiting_review: { label: '待审查', cls: 'bg-brand/15 text-[#8f8cf7]', action: '审查', to: 'tab=review' },
+  needs_input: { label: '待回答', cls: 'bg-status-needs-input/15 text-status-needs-input', action: '回答', to: 'tab=run' },
+  failed: { label: '失败', cls: 'bg-status-failed/15 text-status-failed', action: '重试', to: 'dialog=retry' },
+  recovery_required: { label: '需恢复', cls: 'bg-status-failed/15 text-status-failed', action: '恢复', to: 'tab=run' },
+}
 
 export function IssuesPage() {
   const [params] = useSearchParams()
+  const location = useLocation()
+  const outlet = useOutlet()
   const project = params.get('project') ?? ''
-  const status = params.get('view') === 'list' ? (params.get('status') ?? '') : ''
-  return <IssuesWorkspace key={JSON.stringify([project, status])} />
+  const status = params.get('status') ?? ''
+  return (
+    <>
+      <IssuesWorkspace key={JSON.stringify([project, status])} />
+      <AnimatePresence>{outlet ? cloneElement(outlet as ReactElement, { key: location.pathname }) : null}</AnimatePresence>
+    </>
+  )
+}
+
+function openIssueIdFrom(pathname: string): string | null {
+  if (!pathname.startsWith('/issues/')) return null
+  const rest = pathname.slice('/issues/'.length)
+  const segment = rest.split('/')[0]
+  return segment ? decodeURIComponent(segment) : null
 }
 
 function IssuesWorkspace() {
   const toast = useToast()
   const catalog = useProjectCatalog()
-  const profilesQuery = useQuery(() => profilesApi.list(), [])
+  const location = useLocation()
+  const openIssueId = openIssueIdFrom(location.pathname)
   const [params, setParams] = useSearchParams()
   const projectId = params.get('project') ?? ''
   const view = params.get('view') === 'list' ? 'list' : 'board'
   const search = params.get('q') ?? ''
-  const status = view === 'list' ? (params.get('status') ?? '') : ''
+  const statusParam = params.get('status') ?? ''
+  const statusFilter = useMemo(() => new Set(statusParam.split(',').filter(Boolean)), [statusParam])
+  const showCancelled = params.get('cancelled') === '1'
 
   const [issues, setIssues] = useState<IssueListItem[] | null>(null)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -54,10 +87,15 @@ function IssuesWorkspace() {
   const [error, setError] = useState<unknown>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [projectsOpen, setProjectsOpen] = useState(false)
+  const [profiles, setProfiles] = useState<Profile[]>([])
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const requestId = useRef(0)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    profilesApi.list().then((page) => setProfiles(page.items)).catch(() => {})
+  }, [])
 
   function setParam(key: string, value: string) {
     const next = new URLSearchParams(params)
@@ -65,6 +103,29 @@ function IssuesWorkspace() {
     else next.delete(key)
     setParams(next, { replace: true })
   }
+
+  function setProject(id: string) {
+    const next = new URLSearchParams(params)
+    if (id) next.set('project', id)
+    else next.delete('project')
+    setParams(next, { replace: true })
+  }
+
+  function toggleStatus(value: string) {
+    const next = new Set(statusFilter)
+    if (next.has(value)) next.delete(value)
+    else next.add(value)
+    setParam('status', [...next].join(','))
+  }
+
+  function removeStatus(value: string) {
+    const next = new Set(statusFilter)
+    next.delete(value)
+    setParam('status', [...next].join(','))
+  }
+
+  // 单选时交给服务端过滤；多选/不选时拉全部再在本地过滤（保留 ?status= 语义）。
+  const status = statusFilter.size === 1 ? [...statusFilter][0] : ''
 
   async function load(cursor?: string | null) {
     const append = cursor != null
@@ -99,6 +160,16 @@ function IssuesWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, status])
 
+  // 实时事件：新事件去抖刷新任务列表，让卡片在列之间平滑移动
+  const stream = useEventStream(projectId || undefined, true)
+  const lastSequence = stream.events.at(-1)?.sequence ?? null
+  useEffect(() => {
+    if (lastSequence === null) return
+    const timer = setTimeout(() => void load(), 250)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastSequence])
+
   useEffect(() => {
     function onKey(event: globalThis.KeyboardEvent) {
       const target = event.target as HTMLElement | null
@@ -111,7 +182,7 @@ function IssuesWorkspace() {
         event.preventDefault()
         setCreateOpen(true)
       } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && listRef.current) {
-        const links = Array.from(listRef.current.querySelectorAll<HTMLElement>('a.task-card, a.row'))
+        const links = Array.from(listRef.current.querySelectorAll<HTMLElement>('[data-task-card]'))
         if (links.length === 0) return
         const index = links.findIndex((el) => el === document.activeElement)
         event.preventDefault()
@@ -132,9 +203,9 @@ function IssuesWorkspace() {
 
   const profilesById = useMemo(() => {
     const map = new Map<string, Profile>()
-    for (const profile of profilesQuery.data?.items ?? []) map.set(profile.id, profile)
+    for (const profile of profiles) map.set(profile.id, profile)
     return map
-  }, [profilesQuery.data])
+  }, [profiles])
 
   const projectsById = useMemo(() => {
     const map = new Map<string, Project>()
@@ -142,12 +213,20 @@ function IssuesWorkspace() {
     return map
   }, [catalog.projects])
 
+  const statusCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const issue of issues ?? []) counts.set(issue.status, (counts.get(issue.status) ?? 0) + 1)
+    return counts
+  }, [issues])
+
   const visible = useMemo(() => {
     if (!issues) return null
     const query = search.trim().toLowerCase()
-    if (!query) return issues
-    return issues.filter((issue) => issue.title.toLowerCase().includes(query) || issue.id.toLowerCase().includes(query))
-  }, [issues, search])
+    let base = showCancelled ? issues : issues.filter((issue) => issue.status !== 'cancelled')
+    if (statusFilter.size > 0) base = base.filter((issue) => statusFilter.has(issue.status))
+    if (!query) return base
+    return base.filter((issue) => issue.title.toLowerCase().includes(query) || issue.id.toLowerCase().includes(query))
+  }, [issues, search, showCancelled, statusFilter])
 
   const grouped = useMemo(() => {
     const buckets = new Map<string, IssueListItem[]>()
@@ -162,36 +241,59 @@ function IssuesWorkspace() {
 
   const projects = catalog.projects
   const noProjects = !catalog.loading && projects.length === 0
-  const currentProject = projectId ? projectsById.get(projectId) : undefined
+  const showProjectTag = !projectId && projects.length > 1
 
-  function taskLink(issue: { id: string }) {
+  function taskLink(issue: { id: string }, extra?: string) {
     const next = new URLSearchParams()
     if (projectId) next.set('project', projectId)
     if (view === 'list') next.set('view', 'list')
-    const searchText = next.toString()
-    return `/issues/${encodeURIComponent(issue.id)}${searchText ? `?${searchText}` : ''}`
+    if (extra) for (const pair of extra.split('&')) {
+      const [key, value] = pair.split('=')
+      if (key) next.set(key, value ?? '')
+    }
+    const text = next.toString()
+    return `/issues/${encodeURIComponent(issue.id)}${text ? `?${text}` : ''}`
   }
+
+  const activeStatusFilters = [...statusFilter]
 
   return (
     <div className="board-screen">
-      <div className="command">
-        <span className="command-title">{currentProject ? currentProject.name : '任务'}</span>
-        <span className="seg" role="group" aria-label="查看方式">
-          <button type="button" aria-pressed={view === 'board'} onClick={() => setParam('view', '')}>
-            <LayoutGrid size={15} strokeWidth={1.75} aria-hidden="true" />
-            看板
-          </button>
-          <button type="button" aria-pressed={view === 'list'} onClick={() => setParam('view', 'list')}>
-            <List size={15} strokeWidth={1.75} aria-hidden="true" />
-            列表
-          </button>
-        </span>
-        <span style={{ position: 'relative', flex: '1 1 220px', maxWidth: 360, display: 'flex' }}>
-          <Search size={15} strokeWidth={1.75} aria-hidden="true" style={{ position: 'absolute', left: 10, top: 10, color: 'var(--ink-3)' }} />
-          <input
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+        <span className="text-[13px] font-semibold text-foreground">看板</span>
+        {issues ? (
+          <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-white/[0.08] px-1 text-[10px] font-medium text-muted-foreground">
+            <AnimatedNumber value={visible?.length ?? 0} />
+          </span>
+        ) : null}
+        <Select value={projectId || '__all__'} onValueChange={(value) => setProject(value === '__all__' ? '' : value)}>
+          <SelectTrigger size="sm" className="border-transparent text-[12px] text-muted-foreground hover:bg-white/[0.05]" aria-label="选择项目范围">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__all__">
+              <span className="flex items-center gap-1.5"><Folder className="size-3.5" />全部项目</span>
+            </SelectItem>
+            {projects.map((project) => (
+              <SelectItem key={project.id} value={project.id}>
+                <span className="flex items-center gap-1.5">
+                  {project.kind === 'git' ? <FolderGit2 className="size-3.5" /> : <Folder className="size-3.5" />}
+                  {project.name}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button variant="ghost" size="sm" className="h-7 text-[12px] text-tertiary-foreground" onClick={() => setProjectsOpen(true)} title="管理项目">
+          <Settings2 size={13} strokeWidth={1.75} aria-hidden="true" />
+          管理项目
+        </Button>
+        <span className="spacer" />
+        <span className="relative">
+          <Search size={14} strokeWidth={1.75} aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-tertiary-foreground" />
+          <Input
             ref={searchRef}
-            className="input search"
-            style={{ paddingLeft: 30 }}
+            className="h-7 w-52 rounded-lg pl-8 text-[12px]"
             type="search"
             placeholder="搜索标题或编号（/）"
             value={search}
@@ -199,103 +301,158 @@ function IssuesWorkspace() {
             aria-label="搜索任务"
           />
         </span>
-        <span className="spacer" />
-        <button type="button" className="btn" onClick={() => setProjectsOpen(true)}>
-          管理项目
-        </button>
-        <button type="button" className="btn btn-primary" onClick={() => setCreateOpen(true)} disabled={noProjects} title={noProjects ? '请先创建项目' : '新建任务（n）'}>
-          <Plus size={15} strokeWidth={1.75} aria-hidden="true" />
+        <span className="flex items-center gap-0.5 rounded-lg bg-white/[0.05] p-0.5" role="group" aria-label="查看方式">
+          {([['board', LayoutGrid, '看板'], ['list', List, '列表']] as const).map(([id, Icon, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={view === id}
+              aria-label={label}
+              title={label}
+              onClick={() => setParam('view', id === 'list' ? 'list' : '')}
+              className={cn(
+                'relative rounded-md p-1.5 transition-colors',
+                view === id ? 'text-foreground' : 'text-tertiary-foreground hover:text-muted-foreground',
+              )}
+            >
+              {view === id && (
+                <motion.span layoutId="board-view" className="absolute inset-0 rounded-md bg-white/[0.09]" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />
+              )}
+              <Icon className="relative size-3.5" />
+            </button>
+          ))}
+        </span>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button variant="outline" size="sm" className="h-7 gap-1.5 text-[12px]" aria-label="筛选">
+              <SlidersHorizontal size={12} strokeWidth={1.75} aria-hidden="true" />
+              筛选
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-60 p-2" align="end">
+            <div className="mb-1 px-1.5 py-1 text-[11px] font-medium tracking-[0.04em] text-tertiary-foreground">按状态筛选</div>
+            <div role="group" aria-label="按状态筛选">
+              {STATUS_OPTIONS.map((item) => (
+                <label key={item.value} className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-[12.5px] transition-colors hover:bg-white/[0.05]">
+                  <Checkbox checked={statusFilter.has(item.value)} onCheckedChange={() => toggleStatus(item.value)} aria-label={item.label} />
+                  <span className="flex-1">{item.label}</span>
+                  <span className="text-[11px] tabular-nums text-tertiary-foreground">{statusCounts.get(item.value) ?? 0}</span>
+                </label>
+              ))}
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/[0.06] px-1.5 pt-2">
+              <span className="text-[12.5px] text-secondary-foreground">显示已取消</span>
+              <Switch checked={showCancelled} onCheckedChange={(checked) => setParam('cancelled', checked ? '1' : '')} aria-label="显示已取消" />
+            </div>
+          </PopoverContent>
+        </Popover>
+        {activeStatusFilters.map((value) => {
+          const option = STATUS_OPTIONS.find((item) => item.value === value)
+          return (
+            <span key={value} className="flex h-6 items-center gap-1 rounded-full bg-white/[0.08] pl-2.5 pr-1 text-[11.5px] text-secondary-foreground">
+              {option?.label ?? value}
+              <button type="button" className="rounded-full p-0.5 text-tertiary-foreground transition-colors hover:text-foreground" aria-label={`移除筛选 ${option?.label ?? value}`} onClick={() => removeStatus(value)}>
+                <X size={11} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </span>
+          )
+        })}
+        <Button size="sm" className="h-7 text-[12px]" onClick={() => setCreateOpen(true)} disabled={noProjects} title={noProjects ? '请先创建项目' : '新建任务（n）'}>
+          <Plus size={14} strokeWidth={2} aria-hidden="true" />
           新建任务
-        </button>
-      </div>
+        </Button>
+      </header>
 
-      <div className="board-scroll" ref={listRef}>
-        {catalog.error ? <ErrorBox error={catalog.error} onRetry={catalog.refetch} /> : null}
+      <div className="min-h-0 flex-1 overflow-y-auto" ref={listRef}>
+        {catalog.error ? <div className="px-4 pt-3"><ErrorBox error={catalog.error} onRetry={catalog.refetch} /></div> : null}
         {noProjects ? (
           <EmptyState
             title="还没有项目"
             hint="任务属于一个项目。Git 仓库和普通目录都可以。先创建项目，再新建任务。"
             action={
-              <button type="button" className="btn btn-primary" onClick={() => setProjectsOpen(true)}>
+              <Button onClick={() => setProjectsOpen(true)}>
                 创建项目
-              </button>
+              </Button>
             }
           />
         ) : (
           <>
-            {view === 'list' ? (
-              <div className="chips" style={{ marginBottom: 12 }} role="group" aria-label="按状态筛选">
-                {STATUS_FILTERS.map((item) => (
-                  <button key={item.value} type="button" className="chip" aria-pressed={status === item.value} onClick={() => setParam('status', item.value)}>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            {error ? <ErrorBox error={error} onRetry={() => void load()} /> : null}
+            {error ? <div className="px-4 pt-3"><ErrorBox error={error} onRetry={() => void load()} /></div> : null}
             {loading ? (
               <LoadingBlock label="正在加载任务…" />
             ) : visible && visible.length > 0 ? (
               view === 'board' ? (
-                <div className="board">
+                <div className="flex h-full gap-3 overflow-x-auto px-4 pb-4 pt-3">
                   {BOARD_COLUMNS.map((column) => {
                     const items = grouped.get(column.id) ?? []
-                    const latest = items[0]
                     return (
-                      <section key={column.id} className="board-col" aria-label={column.label}>
-                        <div className="board-col-head">
-                          <div className="board-col-title">
-                            <span>{column.label}</span>
-                            <span className="col-count">{items.length}</span>
-                          </div>
-                          <div className="board-col-hint">
-                            {column.hint}
-                            {latest ? ` · 最近 ${timeAgo(latest.updatedAt)}` : ''}
-                          </div>
+                      <section
+                        key={column.id}
+                        aria-label={column.label}
+                        className="flex min-w-[210px] flex-1 flex-col overflow-hidden rounded-xl bg-tray p-3"
+                      >
+                        <div className="mb-2 flex items-center gap-2 px-0.5 py-0.5">
+                          <span className="size-2 rounded-full" style={{ background: column.dot }} />
+                          <span className="text-[13px] font-medium text-secondary-foreground">{column.label}</span>
+                          <span className="text-[12px] text-tertiary-foreground">
+                            <AnimatedNumber value={items.length} />
+                          </span>
                         </div>
-                        {items.map((issue) => (
-                          <TaskCard key={issue.id} issue={issue} profile={issue.dispatch.profileId ? profilesById.get(issue.dispatch.profileId) : undefined} project={projectId ? undefined : projectsById.get(issue.projectId)} to={taskLink(issue)} />
-                        ))}
+                        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
+                          {items.map((issue) => (
+                            <TaskCard
+                              key={issue.id}
+                              issue={issue}
+                              profile={issue.dispatch.profileId ? profilesById.get(issue.dispatch.profileId) : undefined}
+                              project={projectsById.get(issue.projectId)}
+                              showProject={showProjectTag}
+                              to={taskLink(issue)}
+                              actionTo={(() => { const chip = ATTENTION_CHIP[issue.status]; return chip ? taskLink(issue, chip.to) : null })()}
+                              dimmed={openIssueId === issue.id}
+                            />
+                          ))}
+                          {items.length === 0 && (
+                            <div className="flex flex-1 items-center justify-center px-3 py-6 text-center text-[12.5px] text-tertiary-foreground">
+                              {column.empty}
+                            </div>
+                          )}
+                        </div>
                       </section>
                     )
                   })}
                 </div>
               ) : (
-                <div className="rows">
-                  {visible.map((issue) => {
-                    const meta = issueBoardMeta(issue)
-                    const profile = issue.dispatch.profileId ? profilesById.get(issue.dispatch.profileId) : undefined
-                    const project = projectsById.get(issue.projectId)
+                <div className="flex max-w-[1100px] flex-col gap-5 px-4 py-4">
+                  {BOARD_COLUMNS.map((column) => {
+                    const items = grouped.get(column.id) ?? []
+                    if (items.length === 0) return null
                     return (
-                      <Link key={issue.id} className="row" to={taskLink(issue)}>
-                        <Dot color={meta.color} />
-                        <div className="row-main">
-                          <div className="row-title">
-                            <span className="t">{issue.title}</span>
-                          </div>
-                          <div className="row-meta">
-                            {project ? <span>{project.name}</span> : null}
-                            <Owner profile={profile} />
-                            <span>更新于 {timeAgo(issue.updatedAt)}</span>
-                          </div>
+                      <section key={column.id} className="rounded-xl bg-tray p-2" aria-label={column.label}>
+                        <div className="mb-1 flex items-center gap-2 px-2 py-1">
+                          <span className="size-2 rounded-full" style={{ background: column.dot }} />
+                          <span className="text-[13px] font-medium text-foreground">{column.label}</span>
+                          <span className="text-[11px] text-tertiary-foreground">
+                            <AnimatedNumber value={items.length} />
+                          </span>
                         </div>
-                        <div className="row-aside">
-                          <StatusPill label={meta.label} color={meta.color} />
+                        <div className="flex flex-col">
+                          {items.map((issue) => (
+                            <ListRow key={issue.id} issue={issue} profile={issue.dispatch.profileId ? profilesById.get(issue.dispatch.profileId) : undefined} project={projectsById.get(issue.projectId)} to={taskLink(issue)} />
+                          ))}
                         </div>
-                      </Link>
+                      </section>
                     )
                   })}
                 </div>
               )
             ) : (
               <EmptyState
-                title={search || status ? '没有符合条件的任务' : '还没有任务'}
-                hint={search || status ? '换一个条件，或清空搜索。' : '新建一张任务，写清要完成的事和怎样算做完。'}
+                title={search || statusParam ? '没有符合条件的任务' : '还没有任务'}
+                hint={search || statusParam ? '换一个条件，或清空搜索。' : '新建一张任务，写清要完成的事和怎样算做完。'}
                 action={
-                  search || status ? (
-                    <button
-                      type="button"
-                      className="btn"
+                  search || statusParam ? (
+                    <Button
+                      variant="secondary"
                       onClick={() => {
                         const next = new URLSearchParams(params)
                         next.delete('q')
@@ -304,20 +461,20 @@ function IssuesWorkspace() {
                       }}
                     >
                       清空筛选
-                    </button>
+                    </Button>
                   ) : (
-                    <button type="button" className="btn btn-primary" onClick={() => setCreateOpen(true)}>
+                    <Button onClick={() => setCreateOpen(true)}>
                       新建任务
-                    </button>
+                    </Button>
                   )
                 }
               />
             )}
             {nextCursor && !loading ? (
-              <div className="load-more">
-                <button type="button" className="btn" onClick={() => void load(nextCursor)} disabled={loadingMore}>
+              <div className="flex justify-center px-4 pb-4">
+                <Button variant="secondary" onClick={() => void load(nextCursor)} disabled={loadingMore}>
                   {loadingMore ? '正在加载…' : '加载更多任务'}
-                </button>
+                </Button>
               </div>
             ) : null}
           </>
@@ -327,8 +484,6 @@ function IssuesWorkspace() {
       <CreateIssueDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        projects={projects}
-        profiles={profilesQuery.data?.items ?? []}
         defaultProjectId={projectId}
         onCreated={(issue) => {
           setCreateOpen(false)
@@ -346,190 +501,129 @@ function IssuesWorkspace() {
   )
 }
 
-function Owner({ profile }: { profile: Profile | undefined }) {
-  if (!profile) return <span>自动分配</span>
-  return (
-    <span className="task-owner">
-      <Avatar presetId={profile.avatarPresetId} size={18} label={profile.name} />
-      <span>{profile.name}</span>
-    </span>
-  )
-}
-
-function TaskCard({ issue, profile, project, to }: { issue: IssueListItem; profile: Profile | undefined; project: Project | undefined; to: string }) {
+function ListRow({ issue, profile, project, to }: { issue: IssueListItem; profile: Profile | undefined; project: Project | undefined; to: string }) {
   const meta = issueBoardMeta(issue)
+  const cancelled = issue.status === 'cancelled'
   return (
-    <Link className="task-card" to={to}>
-      <div className="task-card-title">{issue.title}</div>
-      <StatusPill label={meta.label} color={meta.color} />
-      <div className="task-card-meta">
-        <Owner profile={profile} />
-        <span>{timeAgo(issue.updatedAt)}</span>
-      </div>
-      {project ? <div className="muted small">{project.name}</div> : null}
+    <Link to={to} data-task-card className={cn('relative flex h-10 items-center gap-3 rounded-lg px-2.5 text-left transition-colors hover:bg-white/[0.05]', cancelled && 'opacity-45')}>
+      <span className="flex items-center gap-2.5">
+        <StatusIcon status={issue.status} />
+        <span className="w-20 shrink-0 font-mono text-[11px] text-tertiary-foreground" title={issue.id}>{shortIssueId(issue.id)}</span>
+      </span>
+      <span className="truncate text-[13px] font-medium text-foreground">{issue.title}</span>
+      <span className="ml-auto flex shrink-0 items-center gap-3">
+        <span className="hidden w-20 text-right text-[11px] text-tertiary-foreground md:inline">{meta.label}</span>
+        {project ? <span className="hidden w-24 truncate text-right text-[11px] text-tertiary-foreground md:inline">{project.name}</span> : null}
+        <span className="w-16 text-right text-[11px] tabular-nums text-tertiary-foreground">{timeAgo(issue.updatedAt)}</span>
+        {profile ? <Avatar presetId={profile.avatarPresetId} size={20} label={profile.name} /> : null}
+      </span>
     </Link>
   )
 }
 
-function CreateIssueDialog({
-  open,
-  onClose,
-  projects,
-  profiles,
-  defaultProjectId,
-  onCreated,
+function TaskCard({
+  issue,
+  profile,
+  project,
+  showProject,
+  to,
+  actionTo,
+  dimmed,
 }: {
-  open: boolean
-  onClose: () => void
-  projects: Project[]
-  profiles: Profile[]
-  defaultProjectId: string
-  onCreated: (issue: Issue) => void
+  issue: IssueListItem
+  profile: Profile | undefined
+  project: Project | undefined
+  showProject: boolean
+  to: string
+  actionTo: string | null
+  dimmed: boolean
 }) {
-  const [projectId, setProjectId] = useState(defaultProjectId)
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [criteria, setCriteria] = useState('')
-  const [mode, setMode] = useState<'require' | 'auto'>('auto')
-  const [profileId, setProfileId] = useState('')
-  const [dependsOn, setDependsOn] = useState('')
-  const [ownedPaths, setOwnedPaths] = useState('')
-  const [readOnlyPaths, setReadOnlyPaths] = useState('')
-  const [accessMode, setAccessMode] = useState<'read-only' | 'workspace-write'>('workspace-write')
-  const [attendance, setAttendance] = useState<'manual' | 'bounded-unattended'>('manual')
-  const [isolationRequirement, setIsolationRequirement] = useState<'trusted-host' | 'full'>('trusted-host')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
-  const [idemKey, setIdemKey] = useState('')
-  const related = useProjectTasks(open ? projectId : '')
-
-  useEffect(() => {
-    if (open) {
-      setProjectId(defaultProjectId || (projects[0]?.id ?? ''))
-      setTitle('')
-      setDescription('')
-      setCriteria('')
-      setMode('auto')
-      setProfileId('')
-      setDependsOn('')
-      setOwnedPaths('')
-      setReadOnlyPaths('')
-      setAccessMode('workspace-write')
-      setAttendance('manual')
-      setIsolationRequirement('trusted-host')
-      setError(null)
-      setIdemKey(newIdempotencyKey())
-    }
-  }, [open, defaultProjectId, projects])
-
-  const enabledProfiles = profiles.filter((profile) => !profile.disabled)
-  const valid = projectId && title.trim() && description.trim() && (mode === 'auto' || profileId)
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    if (!valid || busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const issue = await issuesApi.create(
-        {
-          projectId,
-          title: title.trim(),
-          description: description.trim(),
-          acceptanceCriteria: criteria.split('\n').map((line) => line.trim()).filter(Boolean),
-          dispatch: mode === 'require' ? { mode: 'require', profileId } : { mode: 'auto', profileId: null },
-          dependsOn: lines(dependsOn),
-          ownedPaths: lines(ownedPaths),
-          readOnlyPaths: lines(readOnlyPaths),
-          accessMode,
-          attendance,
-          isolationRequirement,
-          requesterRef: getRequesterRef(),
-          clientRequestId: idemKey,
-        },
-        idemKey,
-      )
-      onCreated(issue)
-    } catch (err) {
-      setError(err)
-      setBusy(false)
-    }
-  }
+  const navigate = useNavigate()
+  const running = issue.status === 'running' || issue.status === 'starting'
+  const chip = ATTENTION_CHIP[issue.status]
+  const cancelled = issue.status === 'cancelled'
+  const meta = issueBoardMeta(issue)
 
   return (
-    <Dialog open={open} onClose={onClose} title="新建任务" busy={busy}>
-      <form onSubmit={submit} id="create-issue-form">
-        <Field label="所属项目" htmlFor="ci-project">
-          <select id="ci-project" className="select" value={projectId} onChange={(event) => setProjectId(event.target.value)} required>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="标题" htmlFor="ci-title">
-          <input id="ci-title" className="input" value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={200} placeholder="一句话说明要完成什么" />
-        </Field>
-        <Field label="要做什么" htmlFor="ci-desc" hint="写清目标、已知输入和限制。越具体，越容易验收。">
-          <textarea id="ci-desc" className="textarea" value={description} onChange={(event) => setDescription(event.target.value)} required rows={5} />
-        </Field>
-        <Field label="怎样算做完" htmlFor="ci-criteria" hint="每行一条。留空表示没有单独列出的标准。">
-          <textarea id="ci-criteria" className="textarea" value={criteria} onChange={(event) => setCriteria(event.target.value)} rows={3} placeholder={'能复现原来的问题\n回归测试通过'} />
-        </Field>
-        <Field label="谁来执行" htmlFor="ci-mode">
-          <select id="ci-mode" className="select" value={mode} onChange={(event) => setMode(event.target.value as 'require' | 'auto')}>
-            <option value="auto">自动分配（由调度选择执行配置）</option>
-            <option value="require">指定执行配置</option>
-          </select>
-        </Field>
-        {mode === 'require' ? (
-          <Field label="执行配置" htmlFor="ci-profile">
-            {enabledProfiles.length === 0 ? (
-              <div className="notice-box">还没有可用的执行配置。先去创建一个，或改成自动分配。</div>
-            ) : (
-              <select id="ci-profile" className="select" value={profileId} onChange={(event) => setProfileId(event.target.value)} required>
-                <option value="" disabled>
-                  选择执行配置
-                </option>
-                {enabledProfiles.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {profile.name}（{profile.providerRef} / {profile.modelId}）
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
+    <motion.div
+      layout
+      layoutId={`issue-${issue.id}`}
+      data-task-card
+      role="link"
+      tabIndex={0}
+      aria-label={issue.title}
+      transition={cardSpring}
+      onClick={() => navigate(to)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          navigate(to)
+        }
+      }}
+      className={cn(
+        'group relative cursor-pointer select-none rounded-[10px] bg-card p-3 outline-none',
+        'transition-colors duration-150 hover:bg-[#222226] focus-visible:ring-2 focus-visible:ring-ring',
+        running && 'card-running',
+        cancelled && 'opacity-45',
+        dimmed && 'opacity-30',
+      )}
+    >
+      <div className="mb-1.5 flex items-center gap-1.5">
+        {showProject && project ? (
+          <>
+            <span className={cn('flex size-3 shrink-0 items-center justify-center rounded-[4px]', project.kind === 'git' ? 'bg-[#7b8ce0]/20 text-[#7b8ce0]' : 'bg-white/10 text-muted-foreground')}>
+              {project.kind === 'git' ? <FolderGit2 className="size-2" /> : <Folder className="size-2" />}
+            </span>
+            <span className="truncate text-[12px] text-muted-foreground">{project.name}</span>
+          </>
         ) : null}
-        <PlanFields
-          prefix="ci"
-          dependsOn={dependsOn}
-          ownedPaths={ownedPaths}
-          readOnlyPaths={readOnlyPaths}
-          accessMode={accessMode}
-          attendance={attendance}
-          isolationRequirement={isolationRequirement}
-          onDependsOn={setDependsOn}
-          onOwnedPaths={setOwnedPaths}
-          onReadOnlyPaths={setReadOnlyPaths}
-          onAccessMode={setAccessMode}
-          onAttendance={setAttendance}
-          onIsolationRequirement={setIsolationRequirement}
-          projectTasks={related.tasks.map((task) => ({ id: task.id, title: task.title }))}
-          tasksLoading={related.loading}
-          tasksFailed={related.failed}
-        />
-        {error ? <ErrorBox error={error} /> : null}
-      </form>
-      <div className="dialog-foot" style={{ margin: '0 -18px -16px', paddingTop: 12 }}>
-        <button type="button" className="btn" onClick={onClose} disabled={busy}>
-          取消
-        </button>
-        <button type="submit" form="create-issue-form" className="btn btn-primary" disabled={!valid || busy}>
-          {busy ? '正在创建…' : '创建任务'}
-        </button>
+        <span className="ml-auto flex items-center gap-1.5">
+          {chip ? (
+            <span className={cn('whitespace-nowrap rounded px-1.5 py-px text-[10px] font-medium leading-[16px]', chip.cls)}>
+              {chip.label}
+            </span>
+          ) : null}
+          {issue.status === 'blocked' ? (
+            <span className="rounded bg-white/[0.06] px-1.5 py-px text-[10px] font-medium leading-[16px] text-muted-foreground">
+              被依赖阻塞
+            </span>
+          ) : null}
+          {cancelled ? (
+            <span className="rounded bg-white/[0.06] px-1.5 py-px text-[10px] font-medium leading-[16px] text-tertiary-foreground">已取消</span>
+          ) : null}
+          <span className="font-mono text-[10.5px] tabular-nums text-tertiary-foreground" title={issue.id}>{shortIssueId(issue.id)}</span>
+        </span>
       </div>
-    </Dialog>
+      <p className="mb-2.5 line-clamp-2 text-[14px] font-semibold leading-snug text-[#f4f4f5]">{issue.title}</p>
+      <div className="flex items-center gap-1.5">
+        <span className="relative inline-flex">
+          {profile ? (
+            <Avatar presetId={profile.avatarPresetId} size={20} label={profile.name} />
+          ) : (
+            <span className="flex size-5 items-center justify-center rounded-full bg-white/[0.08] text-[9px] text-muted-foreground" title="自动分配">自</span>
+          )}
+          {running ? (
+            <span className="status-dot-running absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-[#3b82f6] ring-2 ring-card" />
+          ) : null}
+        </span>
+        <span className="text-[12px] text-tertiary-foreground">{timeAgo(issue.updatedAt)}</span>
+        <span className="ml-auto flex items-center gap-1.5">
+          {!chip && !cancelled ? <span className="text-[10.5px] text-tertiary-foreground">{meta.label}</span> : null}
+          {chip && actionTo ? (
+            <button
+              type="button"
+              className="rounded-md bg-brand px-2 py-1 text-[11px] font-medium leading-none text-white shadow-[0_1px_4px_rgb(79_70_229/40%)] transition-colors hover:bg-[#5b52f0]"
+              onClick={(event) => {
+                event.stopPropagation()
+                navigate(actionTo)
+              }}
+            >
+              {chip.action}
+            </button>
+          ) : null}
+        </span>
+      </div>
+    </motion.div>
   )
 }
 
@@ -571,24 +665,25 @@ function ProjectsDialog({
       onChanged()
     } catch (err) {
       setError(err)
+      if (isConflict(err)) onChanged()
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title="项目" busy={busy}>
+    <Dialog open={open} onClose={onClose} title="项目" busy={busy} wide>
       {projects.length === 0 ? (
         <p className="muted small">还没有项目。在下面创建第一个。</p>
       ) : (
         <ul className="list-plain" aria-label="项目列表">
           {projects.map((project) => (
             <li key={project.id}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+              <div className="flex justify-between gap-2.5">
                 <strong>{project.name}</strong>
                 <span className="muted">{project.kind === 'git' ? 'Git 仓库' : '普通目录'}</span>
               </div>
-              <div className="muted mono" style={{ overflowWrap: 'anywhere' }}>
+              <div className="muted mono wrap-anywhere">
                 {project.rootPath}
               </div>
             </li>
@@ -596,36 +691,39 @@ function ProjectsDialog({
         </ul>
       )}
       <hr className="divider" />
-      <h2 className="section-title" style={{ fontSize: 15 }}>
-        新建项目
-      </h2>
+      <h2 className="mb-2.5 text-[11px] font-medium tracking-[0.04em] text-tertiary-foreground">新建项目</h2>
       <form onSubmit={submit} id="create-project-form">
         <Field label="名称" htmlFor="cp-name">
-          <input id="cp-name" className="input" value={name} onChange={(event) => setName(event.target.value)} required />
+          <Input id="cp-name" value={name} onChange={(event) => setName(event.target.value)} required />
         </Field>
         <Field label="项目类型" htmlFor="cp-kind">
-          <select id="cp-kind" className="select" value={kind} onChange={(event) => setKind(event.target.value as WorkspaceKind)}>
-            <option value="git">Git 仓库</option>
-            <option value="files">普通目录</option>
-          </select>
+          <Select value={kind} onValueChange={(value) => setKind(value as WorkspaceKind)}>
+            <SelectTrigger id="cp-kind" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="git">Git 仓库</SelectItem>
+              <SelectItem value="files">普通目录</SelectItem>
+            </SelectContent>
+          </Select>
         </Field>
         <Field label="本机路径" htmlFor="cp-root" hint="这是服务所在电脑上的路径，只供服务使用。">
-          <input id="cp-root" className="input mono" value={rootPath} onChange={(event) => setRootPath(event.target.value)} required placeholder="例如 C:\\work\\my-repo" />
+          <Input id="cp-root" className="font-mono text-[12px]" value={rootPath} onChange={(event) => setRootPath(event.target.value)} required placeholder="例如 C:\\work\\my-repo" />
         </Field>
         {kind === 'git' ? (
           <Field label="目标分支（可选）" htmlFor="cp-branch">
-            <input id="cp-branch" className="input mono" value={targetBranch} onChange={(event) => setTargetBranch(event.target.value)} placeholder="main" />
+            <Input id="cp-branch" className="font-mono text-[12px]" value={targetBranch} onChange={(event) => setTargetBranch(event.target.value)} placeholder="main" />
           </Field>
         ) : null}
         <Field label="验证命令（可选）" htmlFor="cp-verify" hint="准备候选和确认写入时会执行，例如测试脚本。">
-          <input id="cp-verify" className="input mono" value={verifyCmd} onChange={(event) => setVerifyCmd(event.target.value)} placeholder="npm test" />
+          <Input id="cp-verify" className="font-mono text-[12px]" value={verifyCmd} onChange={(event) => setVerifyCmd(event.target.value)} placeholder="npm test" />
         </Field>
         {error ? <ErrorBox error={error} /> : null}
       </form>
-      <div className="dialog-foot" style={{ margin: '0 -18px -16px', paddingTop: 12 }}>
-        <button type="submit" form="create-project-form" className="btn btn-primary" disabled={busy || !name.trim() || !rootPath.trim()}>
+      <div className="mt-4 flex justify-end">
+        <Button type="submit" form="create-project-form" disabled={busy || !name.trim() || !rootPath.trim()}>
           {busy ? '正在创建…' : '创建项目'}
-        </button>
+        </Button>
       </div>
     </Dialog>
   )

@@ -3,6 +3,8 @@ import { diffLines, type Change } from 'diff'
 import { deliveriesApi, deliveryFileUrl } from '@/api/client'
 import type { Delivery, DeliveryFileReview } from '@/api/types'
 import { ErrorBox } from '@/components/ui'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { FILE_CHANGE_KIND } from '@/lib/status'
 import { formatBytes } from '@/lib/time'
 
@@ -109,24 +111,29 @@ export function DeliveryReview({ delivery }: { delivery: Delivery }) {
           <button
             key={file.path}
             type="button"
-            className={file.path === path ? 'file-pick active' : 'file-pick'}
+            className={cn(
+              'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-white/[0.05]',
+              file.path === path ? 'bg-white/[0.07] text-foreground' : 'text-muted-foreground'
+            )}
             aria-pressed={file.path === path}
             onClick={() => setPath(file.path)}
           >
             <span className={`file-kind file-kind-${file.kind}`}>{FILE_CHANGE_KIND[file.kind]}</span>
-            <span className="mono">{file.path}</span>
+            <span className="min-w-0 truncate font-mono text-[11.5px]">{file.path}</span>
           </button>
         ))}
       </div>
       <div>
         {selected ? (
-          <div className="meta-line" style={{ marginTop: 0, marginBottom: 8 }}>
+          <div className="mb-2 mt-0 flex flex-wrap items-center gap-2.5 text-[12px] text-tertiary-foreground">
             <span>{FILE_CHANGE_KIND[selected.kind]}</span>
             <span>{formatBytes(selected.size)}</span>
             {downloadable ? (
-              <a className="btn btn-sm" href={deliveryFileUrl(delivery.id, selected.path)} download>
-                下载冻结文件
-              </a>
+              <Button asChild size="sm" variant="outline" className="h-6 text-[11.5px]">
+                <a href={deliveryFileUrl(delivery.id, selected.path)} download>
+                  下载冻结文件
+                </a>
+              </Button>
             ) : (
               <span>删除的文件在冻结交付里已经不存在，不能下载副本。</span>
             )}

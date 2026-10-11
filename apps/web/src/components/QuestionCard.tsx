@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { runsApi } from '@/api/client'
 import type { PendingQuestion } from '@/api/types'
-import { ErrorBox, JsonDetails } from '@/components/ui'
+import { ErrorBox, Field, JsonDetails } from '@/components/ui'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 
 const PERMISSION_PROMPT = 'Allow this dsh tool action?'
 
@@ -66,65 +69,63 @@ export function QuestionCard({
   }
 
   return (
-    <form className="panel" onSubmit={submit} aria-label="待答复提问">
+    <form className="mb-3.5 rounded-xl border border-white/[0.04] bg-card p-4" onSubmit={submit} aria-label="待答复提问">
       {knownItems.length > 0 ? (
-        knownItems.map((item) => (
-          <div className="field" key={item.id}>
-            <label className="field-label" htmlFor={`q-${question.id}-${item.id}`}>
-              {questionLabel(item.text)}
-              {item.required ? <span aria-hidden="true">（必填）</span> : null}
-            </label>
-            {item.options && item.options.length > 0 ? (
-              <select
-                id={`q-${question.id}-${item.id}`}
-                className="select"
-                value={values[item.id] ?? ''}
-                disabled={phase !== 'idle'}
-                onChange={(e) => setValues((prev) => ({ ...prev, [item.id]: e.target.value }))}
-              >
-                <option value="">请选择</option>
-                {item.options.map((option) => (
-                  <option key={option} value={option}>
-                    {optionLabel(option)}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <textarea
-                id={`q-${question.id}-${item.id}`}
-                className="textarea"
-                rows={2}
-                value={values[item.id] ?? ''}
-                disabled={phase !== 'idle'}
-                onChange={(e) => setValues((prev) => ({ ...prev, [item.id]: e.target.value }))}
-              />
-            )}
-          </div>
-        ))
+        knownItems.map((item) => {
+          const fieldId = `q-${question.id}-${item.id}`
+          return (
+            <Field key={item.id} label={questionLabel(item.text) + (item.required ? '（必填）' : '')} htmlFor={fieldId}>
+              {item.options && item.options.length > 0 ? (
+                <Select
+                  value={values[item.id] ?? ''}
+                  disabled={phase !== 'idle'}
+                  onValueChange={(value) => setValues((prev) => ({ ...prev, [item.id]: value }))}
+                >
+                  <SelectTrigger id={fieldId} className="w-full">
+                    <SelectValue placeholder="请选择" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {item.options.map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {optionLabel(option)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Textarea
+                  id={fieldId}
+                  rows={2}
+                  value={values[item.id] ?? ''}
+                  disabled={phase !== 'idle'}
+                  onChange={(e) => setValues((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                />
+              )}
+            </Field>
+          )
+        })
       ) : (
         <>
-          <div className="field">
-            <label className="field-label" htmlFor={`q-${question.id}-freeform`}>
-              实例请求输入
-            </label>
-            <textarea
+          <Field label="实例请求输入" htmlFor={`q-${question.id}-freeform`}>
+            <Textarea
               id={`q-${question.id}-freeform`}
-              className="textarea"
               rows={2}
               value={freeform}
               disabled={phase !== 'idle'}
               onChange={(e) => setFreeform(e.target.value)}
             />
-          </div>
+          </Field>
           {question.raw !== undefined ? <JsonDetails data={question.raw} summary="查看问题原始数据" /> : null}
         </>
       )}
       {error ? <ErrorBox error={error} /> : null}
-      {phase === 'submitted' ? <div className="notice-box">答复已提交。任务继续后，这个问题会从这里消失。</div> : null}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
-        <button type="submit" className="btn btn-primary" disabled={!valid || phase !== 'idle'}>
+      {phase === 'submitted' ? (
+        <div className="mb-2.5 rounded-lg border border-[#57a8eb]/25 bg-[#57a8eb]/10 px-3 py-2 text-[12.5px] text-[#9cc9ee]">答复已提交。任务继续后，这个问题会从这里消失。</div>
+      ) : null}
+      <div className="mt-4 flex justify-end">
+        <Button type="submit" disabled={!valid || phase !== 'idle'}>
           {phase === 'pending' ? '正在提交…' : phase === 'submitted' ? '已提交' : '提交答复'}
-        </button>
+        </Button>
       </div>
     </form>
   )

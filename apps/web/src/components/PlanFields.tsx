@@ -1,9 +1,94 @@
 import { useState } from 'react'
 import type { AccessMode, AttendanceMode } from '@/api/types'
 import { Field } from './ui'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import { lines } from './planLines'
 
 export { lines } from './planLines'
+
+function DepPicker({
+  choices,
+  extras,
+  selected,
+  tasksLoading,
+  tasksFailed,
+  onToggle,
+}: {
+  choices: { id: string; title: string }[]
+  extras: string[]
+  selected: Set<string>
+  tasksLoading: boolean
+  tasksFailed: boolean
+  onToggle: (id: string) => void
+}) {
+  const [query, setQuery] = useState('')
+  const q = query.trim().toLowerCase()
+  const visible = q ? choices.filter((task) => task.title.toLowerCase().includes(q) || task.id.toLowerCase().includes(q)) : choices
+  return (
+    <div className="rounded-lg border border-input bg-white/[0.03]" role="group" aria-label="选择依赖任务">
+      <div className="border-b border-white/[0.05] p-1.5">
+        <Input
+          className="h-6 border-transparent bg-transparent px-1.5 text-[12px] focus-visible:ring-0"
+          placeholder="筛选任务…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          aria-label="筛选依赖任务"
+        />
+      </div>
+      <div className="max-h-[200px] overflow-y-auto">
+        {tasksLoading ? <p className="px-2.5 py-2 text-[12px] text-tertiary-foreground">正在读取本项目的任务…</p> : null}
+        {tasksFailed ? (
+          <p className="px-2.5 py-2 text-[12px] text-tertiary-foreground">暂时读不到任务列表。可以在下面的高级项里按编号填写。</p>
+        ) : null}
+        {!tasksLoading && !tasksFailed && visible.length === 0 && extras.length === 0 ? (
+          <p className="px-2.5 py-2 text-[12px] text-tertiary-foreground">{q ? '没有匹配的任务。' : '本项目还没有其他任务可选。'}</p>
+        ) : null}
+        {visible.map((task) => (
+          <label key={task.id} className="flex cursor-pointer items-center gap-2 border-b border-white/[0.04] px-2.5 py-1.5 text-[12.5px] transition-colors last:border-b-0 hover:bg-white/[0.04]">
+            <Checkbox checked={selected.has(task.id)} onCheckedChange={() => onToggle(task.id)} />
+            <span className="truncate">{task.title}</span>
+          </label>
+        ))}
+        {extras.map((id) => (
+          <label key={id} className="flex cursor-pointer items-center gap-2 border-b border-white/[0.04] px-2.5 py-1.5 text-[12.5px] transition-colors last:border-b-0 hover:bg-white/[0.04]">
+            <Checkbox checked onCheckedChange={() => onToggle(id)} />
+            <span className="truncate font-mono text-[11.5px]">{id}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ShSelect({
+  id,
+  value,
+  onChange,
+  options,
+}: {
+  id?: string
+  value: string
+  onChange: (value: string) => void
+  options: { value: string; label: string }[]
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger id={id} className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
 
 export function PlanFields({
   prefix,
@@ -60,33 +145,18 @@ export function PlanFields({
     <>
       <Field label="依赖任务" htmlFor={projectTasks ? undefined : `${prefix}-deps`} hint="被选中的任务必须先验收并写入目标项目，这一张才会开始。">
         {projectTasks ? (
-          <div className="task-pick" role="group" aria-label="选择依赖任务">
-            {tasksLoading ? <p className="muted small" style={{ padding: '8px 10px' }}>正在读取本项目的任务…</p> : null}
-            {tasksFailed ? (
-              <p className="muted small" style={{ padding: '8px 10px' }}>
-                暂时读不到任务列表。可以在下面的高级项里按编号填写。
-              </p>
-            ) : null}
-            {!tasksLoading && !tasksFailed && choices.length === 0 && extras.length === 0 ? (
-              <p className="muted small" style={{ padding: '8px 10px' }}>本项目还没有其他任务可选。</p>
-            ) : null}
-            {choices.map((task) => (
-              <label key={task.id} className="task-pick-item">
-                <input type="checkbox" checked={selected.has(task.id)} onChange={() => toggle(task.id)} />
-                <span>{task.title}</span>
-              </label>
-            ))}
-            {extras.map((id) => (
-              <label key={id} className="task-pick-item">
-                <input type="checkbox" checked onChange={() => toggle(id)} />
-                <span className="mono">{id}</span>
-              </label>
-            ))}
-          </div>
+          <DepPicker
+            choices={choices}
+            extras={extras}
+            selected={selected}
+            tasksLoading={tasksLoading}
+            tasksFailed={tasksFailed}
+            onToggle={toggle}
+          />
         ) : (
-          <textarea
+          <Textarea
             id={`${prefix}-deps`}
-            className="textarea mono"
+            className="font-mono text-[12px]"
             rows={2}
             value={dependsOn}
             onChange={(event) => onDependsOn(event.target.value)}
@@ -97,9 +167,9 @@ export function PlanFields({
         <summary>路径、访问、值守和隔离</summary>
         {projectTasks ? (
           <Field label="直接填写任务编号" htmlFor={`${prefix}-deps`} hint="每行一个编号。上面的标题选择会和这里保持一致。">
-            <textarea
+            <Textarea
               id={`${prefix}-deps`}
-              className="textarea mono"
+              className="font-mono text-[12px]"
               rows={2}
               value={dependsOn}
               onChange={(event) => onDependsOn(event.target.value)}
@@ -107,33 +177,33 @@ export function PlanFields({
           </Field>
         ) : null}
         <Field label="可修改路径" htmlFor={`${prefix}-owned`} hint="每行一个相对路径；目录以 / 结尾。留空表示不限制修改范围。">
-          <textarea id={`${prefix}-owned`} className="textarea mono" rows={3} value={ownedPaths} onChange={(event) => onOwnedPaths(event.target.value)} />
+          <Textarea id={`${prefix}-owned`} className="font-mono text-[12px]" rows={3} value={ownedPaths} onChange={(event) => onOwnedPaths(event.target.value)} />
         </Field>
         <Field label="只读路径" htmlFor={`${prefix}-readonly`} hint="每行一个相对路径；目录以 / 结尾。这里的路径始终不能被修改。">
-          <textarea id={`${prefix}-readonly`} className="textarea mono" rows={2} value={readOnlyPaths} onChange={(event) => onReadOnlyPaths(event.target.value)} />
+          <Textarea id={`${prefix}-readonly`} className="font-mono text-[12px]" rows={2} value={readOnlyPaths} onChange={(event) => onReadOnlyPaths(event.target.value)} />
         </Field>
         {onAccessMode && accessMode !== undefined ? (
           <Field label="访问模式" htmlFor={`${prefix}-access`} hint="只读模式不能修改项目文件，只产生报告。验收后可以不写入项目。">
-            <select id={`${prefix}-access`} className="select" value={accessMode} onChange={(e) => onAccessMode(e.target.value as AccessMode)}>
-              <option value="workspace-write">读写项目（可以产生文件变更）</option>
-              <option value="read-only">只读项目（只产生报告，不修改项目文件）</option>
-            </select>
+            <ShSelect id={`${prefix}-access`} value={accessMode} onChange={(v) => onAccessMode(v as AccessMode)} options={[
+              { value: 'workspace-write', label: '读写项目（可以产生文件变更）' },
+              { value: 'read-only', label: '只读项目（只产生报告，不修改项目文件）' },
+            ]} />
           </Field>
         ) : null}
         {onAttendance && attendance !== undefined ? (
           <Field label="值守方式" htmlFor={`${prefix}-attend`} hint="无人值守会在预先允许的范围内自动批准操作。">
-            <select id={`${prefix}-attend`} className="select" value={attendance} onChange={(e) => onAttendance(e.target.value as AttendanceMode)}>
-              <option value="manual">人工值守（操作需要人批准）</option>
-              <option value="bounded-unattended">有界无人值守（允许范围内自动批准）</option>
-            </select>
+            <ShSelect id={`${prefix}-attend`} value={attendance} onChange={(v) => onAttendance(v as AttendanceMode)} options={[
+              { value: 'manual', label: '人工值守（操作需要人批准）' },
+              { value: 'bounded-unattended', label: '有界无人值守（允许范围内自动批准）' },
+            ]} />
           </Field>
         ) : null}
         {onIsolationRequirement && isolationRequirement !== undefined ? (
           <Field label="隔离要求" htmlFor={`${prefix}-isolation`} hint="完整隔离需要后端支持；不满足时这张任务不会开始。">
-            <select id={`${prefix}-isolation`} className="select" value={isolationRequirement} onChange={(e) => onIsolationRequirement(e.target.value as 'trusted-host' | 'full')}>
-              <option value="trusted-host">受信主机（默认）</option>
-              <option value="full">完整隔离（需要后端支持）</option>
-            </select>
+            <ShSelect id={`${prefix}-isolation`} value={isolationRequirement} onChange={(v) => onIsolationRequirement(v as 'trusted-host' | 'full')} options={[
+              { value: 'trusted-host', label: '受信主机（默认）' },
+              { value: 'full', label: '完整隔离（需要后端支持）' },
+            ]} />
           </Field>
         ) : null}
       </details>

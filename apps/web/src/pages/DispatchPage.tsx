@@ -3,8 +3,13 @@ import { Link } from 'react-router-dom'
 import { isConflict, profilesApi, projectsApi, schedulerApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
 import type { DispatchReason, ProjectDispatchState, SchedulerSettings, SchedulerSnapshot } from '@/api/types'
+import { PageHeader } from '@/components/PageHeader'
+import { Section } from '@/components/Section'
 import { useToast } from '@/components/Toast'
 import { ErrorBox, Field, LoadingBlock } from '@/components/ui'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 type LimitsDraft = Pick<SchedulerSettings, 'globalMaxActive' | 'profileLimits' | 'providerLimits'>
 
@@ -56,11 +61,21 @@ function useDispatchSnapshot(projectId: string) {
 }
 
 function capacityInput(value: number | undefined, onChange: (value: number | undefined) => void, label: string) {
-  return <input className="input" style={{ width: 110 }} type="number" min="1" step="1" aria-label={label}
-    value={value ?? ''} placeholder="不限" onChange={(event) => {
-      const raw = event.target.value
-      onChange(raw === '' ? undefined : Number(raw))
-    }} />
+  return (
+    <Input
+      className="h-7 w-[110px] font-mono text-[12px]"
+      type="number"
+      min="1"
+      step="1"
+      aria-label={label}
+      value={value ?? ''}
+      placeholder="不限"
+      onChange={(event) => {
+        const raw = event.target.value
+        onChange(raw === '' ? undefined : Number(raw))
+      }}
+    />
+  )
 }
 
 export function DispatchPage() {
@@ -139,56 +154,137 @@ export function DispatchPage() {
   const projectNames = new Map((projects.data?.items ?? []).map((project) => [project.id, project.name]))
   const profileNames = new Map(profileRows.map((profile) => [profile.id, profile.name]))
 
-  return <div className="page">
-    <div className="page-head"><div><h1 className="page-title">运行调度</h1><div className="page-desc">看同时能跑几张任务、项目是否还在接单，以及任务为什么还在等。</div></div>
-      <div className="head-actions"><button type="button" className="btn" onClick={snapshot.refetch}>刷新状态</button></div></div>
-    {(!currentSnapshot || snapshot.loading) && !snapshot.error ? <LoadingBlock label="正在加载调度状态…" /> : null}
-    {snapshot.error ? <ErrorBox error={snapshot.error} onRetry={snapshot.refetch} /> : null}
-    {error ? <ErrorBox error={error} /> : null}
-    {currentSnapshot && !snapshot.loading && draft ? <>
-      <section className="panel" aria-label="容量设置">
-        <h2 className="section-title">容量 <span className="count">{currentSnapshot.activeRunCount} / {currentSnapshot.settings.globalMaxActive}</span></h2>
-        <form onSubmit={(event) => void save(event)}>
-          <Field label="全局同时执行上限" htmlFor="dispatch-global"><input id="dispatch-global" className="input" style={{ width: 110 }} type="number" min="1" step="1" required
-            value={draft.globalMaxActive} onChange={(event) => setDraft((current) => current && { ...current, globalMaxActive: Number(event.target.value) })} /></Field>
-          <h3 className="field-label">每份执行配置的上限</h3>
-          <div className="dispatch-limits">
-            {[...profileRows.map((profile) => ({ id: profile.id, label: profile.name })), ...extraProfiles.map((id) => ({ id, label: id }))].map(({ id, label }) =>
-              <label key={id} className="dispatch-limit"><span>{label}<span className="muted small"> · 活跃 {currentSnapshot?.profileActiveCounts[id] ?? 0}</span></span>{capacityInput(draft.profileLimits[id], (value) => updateLimit('profileLimits', id, value), `${label} 同时执行上限`)}</label>)}
-          </div>
-          <h3 className="field-label" style={{ marginTop: 16 }}>供应商上限</h3>
-          <div className="dispatch-limits">{providerRows.map((provider) =>
-            <label key={provider} className="dispatch-limit"><span>{provider}<span className="muted small"> · 活跃 {currentSnapshot?.providerActiveCounts[provider] ?? 0}</span></span>{capacityInput(draft.providerLimits[provider], (value) => updateLimit('providerLimits', provider, value), `${provider} 同时执行上限`)}</label>)}</div>
-          <p className="muted small">留空表示仅受全局上限约束。</p>
-          <button className="btn btn-primary" type="submit" disabled={saving || !Number.isInteger(draft.globalMaxActive) || draft.globalMaxActive < 1 ||
-            [...Object.values(draft.profileLimits), ...Object.values(draft.providerLimits)].some((value) => !Number.isInteger(value) || value < 1)}>
-            {saving ? '正在保存…' : '保存容量设置'}</button>
-        </form>
-      </section>
-      <section className="panel" aria-label="项目调度">
-        <h2 className="section-title">项目</h2>
-        {projects.error ? <ErrorBox error={projects.error} onRetry={projects.refetch} /> : null}
-        {currentSnapshot.projects.length === 0 ? <p className="muted small">还没有项目。</p> :
-          <ul className="list-plain">{currentSnapshot.projects.map((state) => <li key={state.projectId}>
-            <div className="dispatch-project"><div><strong>{projectNames.get(state.projectId) ?? state.projectId}</strong>
-              <div className="muted small">{state.paused ? '已暂停接单' : '接单中'} · 活跃执行 {state.activeRunCount}{state.paused ? ` · ${state.drainComplete ? '已排空' : '排空中'}` : ''}</div>
-              {state.environmentBlock ? <div className="error-box small" style={{ marginTop: 6 }} role="status">{state.environmentBlock.code}：{state.environmentBlock.diagnostic}</div> : null}
-              {readinessMessage[state.projectId] ? <div className="muted small" role="status">{readinessMessage[state.projectId]}</div> : null}</div>
-              <div className="actions-row"><button type="button" className="btn btn-sm" disabled={projectBusy !== null} onClick={() => void changeProject(state, 'pause')}>{state.paused ? '恢复接单' : '暂停并排空'}</button>
-                <button type="button" className="btn btn-sm" disabled={projectBusy !== null} onClick={() => void changeProject(state, 'readiness')}>重查环境</button></div></div>
-          </li>)}</ul>}
-      </section>
-      <section className="panel" aria-label="任务为什么在等"><h2 className="section-title">任务为什么在等</h2>
-        <Field label="筛选项目" htmlFor="dispatch-project-filter"><select id="dispatch-project-filter" className="select" value={projectId} onChange={(event) => setProjectId(event.target.value)}>
-          <option value="">全部项目</option>{(projects.data?.items ?? []).map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-        </select></Field>
-        {currentSnapshot.decisions.length === 0 ? <p className="muted small">当前没有等待调度的任务。</p> :
-          <ul className="list-plain">{currentSnapshot.decisions.map((decision) => <li key={decision.issueId}>
-            <div className="dispatch-project"><Link to={`/issues/${encodeURIComponent(decision.issueId)}`}>{decision.issueTitle || '未命名任务'}</Link><strong>{reasonNames[decision.reason] ?? decision.reason}</strong></div>
-            {diagnosticReasons.has(decision.reason) && decision.detail ? <details className="fold"><summary>查看详细原因</summary><div className="muted small">{decision.detail}</div></details> : null}
-            {decision.profileId ? <div className="muted small">执行配置：{profileNames.get(decision.profileId) ?? '列表中没有这份配置'}</div> : null}
-          </li>)}</ul>}
-      </section>
-    </> : null}
-  </div>
+  return (
+    <div className="mx-auto max-w-[1100px] px-5 py-5">
+      <PageHeader
+        title="运行调度"
+        description="看同时能跑几张任务、项目是否还在接单，以及任务为什么还在等。"
+        actions={<Button variant="secondary" size="sm" onClick={snapshot.refetch}>刷新状态</Button>}
+      />
+      {(!currentSnapshot || snapshot.loading) && !snapshot.error ? <LoadingBlock label="正在加载调度状态…" /> : null}
+      {snapshot.error ? <ErrorBox error={snapshot.error} onRetry={snapshot.refetch} /> : null}
+      {error ? <ErrorBox error={error} /> : null}
+      {currentSnapshot && !snapshot.loading && draft ? (
+        <>
+          <Section title="容量" aria-label="容量设置" actions={<span className="text-[11px] tabular-nums text-tertiary-foreground">{currentSnapshot.activeRunCount} / {currentSnapshot.settings.globalMaxActive} 活跃</span>}>
+            <form onSubmit={(event) => void save(event)}>
+              <Field label="全局同时执行上限" htmlFor="dispatch-global">
+                <Input
+                  id="dispatch-global"
+                  className="h-8 w-[110px] font-mono text-[12px]"
+                  type="number"
+                  min="1"
+                  step="1"
+                  required
+                  value={draft.globalMaxActive}
+                  onChange={(event) => setDraft((current) => current && { ...current, globalMaxActive: Number(event.target.value) })}
+                />
+              </Field>
+              <h3 className="mb-1.5 mt-4 text-[12px] font-medium text-muted-foreground">每份执行配置的上限</h3>
+              <div className="flex flex-col gap-2">
+                {[...profileRows.map((profile) => ({ id: profile.id, label: profile.name })), ...extraProfiles.map((id) => ({ id, label: id }))].map(({ id, label }) => (
+                  <label key={id} className="flex items-center justify-between gap-3">
+                    <span className="text-[12.5px]">
+                      {label}
+                      <span className="muted small"> · 活跃 {currentSnapshot?.profileActiveCounts[id] ?? 0}</span>
+                    </span>
+                    {capacityInput(draft.profileLimits[id], (value) => updateLimit('profileLimits', id, value), `${label} 同时执行上限`)}
+                  </label>
+                ))}
+              </div>
+              <h3 className="mb-1.5 mt-4 text-[12px] font-medium text-muted-foreground">供应商上限</h3>
+              <div className="flex flex-col gap-2">
+                {providerRows.map((provider) => (
+                  <label key={provider} className="flex items-center justify-between gap-3">
+                    <span className="text-[12.5px]">
+                      {provider}
+                      <span className="muted small"> · 活跃 {currentSnapshot?.providerActiveCounts[provider] ?? 0}</span>
+                    </span>
+                    {capacityInput(draft.providerLimits[provider], (value) => updateLimit('providerLimits', provider, value), `${provider} 同时执行上限`)}
+                  </label>
+                ))}
+              </div>
+              <p className="muted small mt-2">留空表示仅受全局上限约束。</p>
+              <div className="mt-4">
+                <Button
+                  type="submit"
+                  disabled={saving || !Number.isInteger(draft.globalMaxActive) || draft.globalMaxActive < 1 ||
+                    [...Object.values(draft.profileLimits), ...Object.values(draft.providerLimits)].some((value) => !Number.isInteger(value) || value < 1)}
+                >
+                  {saving ? '正在保存…' : '保存容量设置'}
+                </Button>
+              </div>
+            </form>
+          </Section>
+          <Section title="项目" aria-label="项目调度">
+            {projects.error ? <ErrorBox error={projects.error} onRetry={projects.refetch} /> : null}
+            {currentSnapshot.projects.length === 0 ? (
+              <p className="muted small">还没有项目。</p>
+            ) : (
+              <ul className="list-plain">
+                {currentSnapshot.projects.map((state) => (
+                  <li key={state.projectId}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <strong>{projectNames.get(state.projectId) ?? state.projectId}</strong>
+                        <div className="muted small">
+                          {state.paused ? '已暂停接单' : '接单中'} · 活跃执行 {state.activeRunCount}
+                          {state.paused ? ` · ${state.drainComplete ? '已排空' : '排空中'}` : ''}
+                        </div>
+                        {state.environmentBlock ? (
+                          <div className="error-box small mt-1.5" role="status">{state.environmentBlock.code}：{state.environmentBlock.diagnostic}</div>
+                        ) : null}
+                        {readinessMessage[state.projectId] ? <div className="muted small" role="status">{readinessMessage[state.projectId]}</div> : null}
+                      </div>
+                      <div className="flex shrink-0 gap-2">
+                        <Button size="sm" variant="secondary" disabled={projectBusy !== null} onClick={() => void changeProject(state, 'pause')}>
+                          {state.paused ? '恢复接单' : '暂停并排空'}
+                        </Button>
+                        <Button size="sm" variant="secondary" disabled={projectBusy !== null} onClick={() => void changeProject(state, 'readiness')}>
+                          重查环境
+                        </Button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+          <Section title="任务为什么在等" aria-label="任务为什么在等">
+            <Field label="筛选项目" htmlFor="dispatch-project-filter">
+              <Select value={projectId || '__all__'} onValueChange={(value) => setProjectId(value === '__all__' ? '' : value)}>
+                <SelectTrigger id="dispatch-project-filter" className="w-full max-w-[320px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">全部项目</SelectItem>
+                  {(projects.data?.items ?? []).map((project) => (
+                    <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            {currentSnapshot.decisions.length === 0 ? (
+              <p className="muted small">当前没有等待调度的任务。</p>
+            ) : (
+              <ul className="list-plain">
+                {currentSnapshot.decisions.map((decision) => (
+                  <li key={decision.issueId}>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <Link to={`/issues/${encodeURIComponent(decision.issueId)}`}>{decision.issueTitle || '未命名任务'}</Link>
+                      <strong className="text-[12px] font-medium">{reasonNames[decision.reason] ?? decision.reason}</strong>
+                    </div>
+                    {diagnosticReasons.has(decision.reason) && decision.detail ? (
+                      <details className="fold"><summary>查看详细原因</summary><div className="muted small">{decision.detail}</div></details>
+                    ) : null}
+                    {decision.profileId ? <div className="muted small">执行配置：{profileNames.get(decision.profileId) ?? '列表中没有这份配置'}</div> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        </>
+      ) : null}
+    </div>
+  )
 }

@@ -6,6 +6,10 @@ import { AVATAR_PRESETS, DEFAULT_AVATAR_ID } from '@/components/avatars'
 import { Dialog } from '@/components/Dialog'
 import { useToast } from '@/components/Toast'
 import { ErrorBox, Field } from '@/components/ui'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
 
 /**
  * Profile 表单（新建 / 编辑 / 复制）。
@@ -131,12 +135,26 @@ export function ProfileFormDialog({
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title={title} busy={busy}>
-      <form onSubmit={submit} id={formId}>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={title}
+      busy={busy}
+      footer={
+        <>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>
+            取消
+          </Button>
+          <Button type="submit" form={formId} disabled={!valid || busy}>
+            {busy ? '正在保存…' : mode === 'edit' ? '保存修改' : '创建执行配置'}
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={submit} id={formId} className="max-h-[62vh] overflow-y-auto">
         <Field label="名称" htmlFor={`${id}-name`}>
-          <input
+          <Input
             id={`${id}-name`}
-            className="input"
             value={name}
             onChange={(e) => setName(e.target.value)}
             required
@@ -145,16 +163,21 @@ export function ProfileFormDialog({
           />
         </Field>
         <Field label="头像" hint="头像只用来辨认。同一份执行配置的每次执行都用这张头像，不代表能力不同。">
-          <div className="avatar-picker" role="group" aria-label="选择头像预设">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="选择头像预设">
             {AVATAR_PRESETS.map((preset) => (
               <button
                 key={preset.id}
                 type="button"
-                className="avatar-option"
                 aria-pressed={avatarPresetId === preset.id}
                 onClick={() => setAvatarPresetId(preset.id)}
+                className={cn(
+                  'flex flex-col items-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] transition-colors',
+                  avatarPresetId === preset.id
+                    ? 'border-primary/60 bg-primary/10 text-foreground'
+                    : 'border-white/[0.06] bg-white/[0.03] text-tertiary-foreground hover:bg-white/[0.06]',
+                )}
               >
-                <Avatar presetId={preset.id} size={40} label={preset.name} />
+                <Avatar presetId={preset.id} size={32} label={preset.name} />
                 {preset.name}
               </button>
             ))}
@@ -165,9 +188,9 @@ export function ProfileFormDialog({
           htmlFor={`${id}-provider`}
           hint="dsh ACP 中已配置的供应商标识；不在此填写凭据。"
         >
-          <input
+          <Input
             id={`${id}-provider`}
-            className="input mono"
+            className="font-mono text-[12px]"
             value={providerRef}
             onChange={(e) => changeRoute('provider', e.target.value)}
             required
@@ -175,9 +198,9 @@ export function ProfileFormDialog({
           />
         </Field>
         <Field label="模型" htmlFor={`${id}-model`}>
-          <input
+          <Input
             id={`${id}-model`}
-            className="input mono"
+            className="font-mono text-[12px]"
             value={modelId}
             onChange={(e) => changeRoute('model', e.target.value)}
             required
@@ -188,45 +211,55 @@ export function ProfileFormDialog({
           hint={boundaryMode === 'native-tools'
             ? '本机运行时受信任，文件与终端工具使用原生沙箱；配置和临时文件保持私有。Windows 暂不支持只读或完整隔离。'
             : '限制整个执行进程；当前 Windows 原生终端工具与此模式不兼容。'}>
-          <select id={`${id}-boundary`} className="input" value={boundaryMode} disabled={busy}
-            onChange={(e) => {
-              setBoundaryMode(e.target.value as 'whole-range' | 'native-tools')
+          <Select
+            value={boundaryMode}
+            disabled={busy}
+            onValueChange={(value) => {
+              setBoundaryMode(value as 'whole-range' | 'native-tools')
               probeSerial.current += 1
               setCapabilities(null)
               setCapabilityError(null)
               setChecking(false)
               setEffort('')
-            }}>
-            <option value="native-tools">原生工具隔离</option>
-            <option value="whole-range">整进程隔离</option>
-          </select>
+            }}
+          >
+            <SelectTrigger id={`${id}-boundary`} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="native-tools">原生工具隔离</SelectItem>
+              <SelectItem value="whole-range">整进程隔离</SelectItem>
+            </SelectContent>
+          </Select>
         </Field>
         <Field
           label="思考强度"
           htmlFor={`${id}-effort`}
           hint="默认使用供应商设置。检查模型能力后，可选择它实际支持的强度。"
         >
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <select
-              id={`${id}-effort`}
-              className="input mono"
-              value={effort}
-              onChange={(e) => setEffort(e.target.value)}
+          <div className="flex items-center gap-2">
+            <Select
+              value={effort || '__default__'}
+              onValueChange={(value) => setEffort(value === '__default__' ? '' : value)}
               disabled={!capabilities || capabilities.reasoningOptions.length === 0 || checking || busy}
-              style={{ flex: 1 }}
             >
-              <option value="">供应商默认</option>
-              {effort && !capabilities?.reasoningOptions.some((option) => option.value === effort) ? (
-                <option value={effort} disabled>原设置：{effort}（待核对）</option>
-              ) : null}
-              {capabilities?.reasoningOptions.filter((option) => option.value !== '').map((option) => (
-                <option key={option.value} value={option.value}>{option.name}</option>
-              ))}
-            </select>
-            <button type="button" className="btn" onClick={checkCapabilities}
+              <SelectTrigger id={`${id}-effort`} className="w-full flex-1 font-mono text-[12px]">
+                <SelectValue placeholder="供应商默认" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__default__">供应商默认</SelectItem>
+                {effort && !capabilities?.reasoningOptions.some((option) => option.value === effort) ? (
+                  <SelectItem value={effort} disabled>原设置：{effort}（待核对）</SelectItem>
+                ) : null}
+                {capabilities?.reasoningOptions.filter((option) => option.value !== '').map((option) => (
+                  <SelectItem key={option.value} value={option.value}>{option.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button type="button" variant="secondary" className="shrink-0" onClick={checkCapabilities}
               disabled={!providerRef.trim() || !modelId.trim() || checking || busy}>
               {checking ? '检查中…' : '检查可用强度'}
-            </button>
+            </Button>
           </div>
           <p className="muted small" role="status" style={{ margin: '6px 0 0' }}>
             {capabilities && capabilities.reasoningOptions.length === 0
@@ -235,22 +268,14 @@ export function ProfileFormDialog({
             {effort && !knownEffort ? ' 当前强度尚未确认可用，请检查或改用供应商默认。' : null}
           </p>
           {effort && !knownEffort ? (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEffort('')}>
+            <Button variant="ghost" size="sm" onClick={() => setEffort('')}>
               改用供应商默认
-            </button>
+            </Button>
           ) : null}
         </Field>
         {capabilityError ? <ErrorBox error={capabilityError} /> : null}
         {error ? <ErrorBox error={error} /> : null}
       </form>
-      <div className="dialog-foot" style={{ margin: '0 -18px -16px', paddingTop: 12 }}>
-        <button type="button" className="btn" onClick={onClose} disabled={busy}>
-          取消
-        </button>
-        <button type="submit" form={formId} className="btn btn-primary" disabled={!valid || busy}>
-          {busy ? '正在保存…' : mode === 'edit' ? '保存修改' : '创建执行配置'}
-        </button>
-      </div>
     </Dialog>
   )
 }

@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
 
 // 开发时代理目标：本机 Lachesis 服务。端口以服务端实际监听为准，
@@ -8,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const apiOrigin = process.env.LACHESIS_API_ORIGIN ?? 'http://127.0.0.1:8787'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

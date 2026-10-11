@@ -2,8 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { storageApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
 import type { StoragePolicy } from '@/api/types'
+import { Section } from '@/components/Section'
 import { useToast } from '@/components/Toast'
 import { ErrorBox, Field, LoadingBlock } from '@/components/ui'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { formatBytes } from '@/lib/time'
 
 export function StorageSettingsPanel() {
@@ -66,8 +69,7 @@ export function StorageSettingsPanel() {
   const s = status.data
 
   return (
-    <section className="panel" aria-label="存储管理">
-      <h2 className="section-title">存储管理</h2>
+    <Section title="存储管理" aria-label="存储管理">
       <p className="muted small" style={{ marginTop: 0 }}>
         排队只保存任务记录，开始执行时才建立工作目录。正在执行的内容、准备好的候选和冻结交付都计入实际占用。
         预算用于调度和预约，不能替代操作系统硬配额。
@@ -106,7 +108,7 @@ export function StorageSettingsPanel() {
           </dl>
 
           <hr className="divider" />
-          <h3 className="field-label" style={{ marginBottom: 6 }}>
+          <h3 className="mb-1.5 text-[12px] font-medium text-muted-foreground">
             存储策略
           </h3>
           <dl className="kv">
@@ -120,16 +122,18 @@ export function StorageSettingsPanel() {
             <dd>{formatBytes(s.policy.artifactPublishReserveBytes)}</dd>
           </dl>
 
-          <button type="button" className="btn" onClick={() => setEditing(true)} style={{ marginTop: 10 }}>
-            编辑策略
-          </button>
+          <div className="mt-4">
+            <Button variant="secondary" onClick={() => setEditing(true)}>
+              编辑策略
+            </Button>
+          </div>
         </>
       ) : (
         <form onSubmit={save}>
           <Field label="受管存储上限（字节）" htmlFor="storage-max" hint="留空表示无上限。">
-            <input
+            <Input
               id="storage-max"
-              className="input mono"
+              className="font-mono text-[12px]"
               type="number"
               min="0"
               value={maxManagedBytes}
@@ -138,9 +142,9 @@ export function StorageSettingsPanel() {
             />
           </Field>
           <Field label="安全余量（字节）" htmlFor="storage-free" hint="卷剩余空间不得低于此值。">
-            <input
+            <Input
               id="storage-free"
-              className="input mono"
+              className="font-mono text-[12px]"
               type="number"
               min="0"
               value={minFreeBytes}
@@ -149,9 +153,9 @@ export function StorageSettingsPanel() {
             />
           </Field>
           <Field label="每次执行默认预留（字节）" htmlFor="storage-run" hint="在源文件复制估算之外，为执行增长预留空间。">
-            <input
+            <Input
               id="storage-run"
-              className="input mono"
+              className="font-mono text-[12px]"
               type="number"
               min="0"
               value={defaultRunReserveBytes}
@@ -160,9 +164,9 @@ export function StorageSettingsPanel() {
             />
           </Field>
           <Field label="发布预留（字节）" htmlFor="storage-publish" hint="每次交付发布的额外预约。">
-            <input
+            <Input
               id="storage-publish"
-              className="input mono"
+              className="font-mono text-[12px]"
               type="number"
               min="0"
               value={artifactPublishReserveBytes}
@@ -172,16 +176,16 @@ export function StorageSettingsPanel() {
           </Field>
           {error ? <ErrorBox error={error} /> : null}
 
-          <div className="actions-row" style={{ marginTop: 10 }}>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+          <div className="mt-4 flex gap-2">
+            <Button type="submit" disabled={busy}>
               {busy ? '正在保存…' : '保存策略'}
-            </button>
-            <button type="button" className="btn" onClick={() => setEditing(false)} disabled={busy}>
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => setEditing(false)} disabled={busy}>
               取消
-            </button>
+            </Button>
           </div>
         </form>
       )}
-    </section>
+    </Section>
   )
 }

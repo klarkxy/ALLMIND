@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { motion } from 'motion/react'
+import { X } from 'lucide-react'
 import {
   applicationsApi,
   isConflict,
@@ -17,9 +19,16 @@ import { Dialog } from '@/components/Dialog'
 import { EventLine } from '@/components/EventLine'
 import { MarkdownView } from '@/components/MarkdownView'
 import { PlanFields, lines } from '@/components/PlanFields'
+import { useProjectCatalog } from '@/components/ProjectCatalog'
 import { QuestionCard } from '@/components/QuestionCard'
+import { Section } from '@/components/Section'
+import { StatusIcon } from '@/components/StatusIcon'
 import { useToast } from '@/components/Toast'
 import { Dot, EmptyState, ErrorBox, Field, IdTag, JsonDetails, LoadingBlock, StatusPill } from '@/components/ui'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
+import { cn, shortIssueId } from '@/lib/utils'
 import { describeStage, latestReadyApplication } from '@/lib/stage'
 import { applicationStatusMeta, EVIDENCE_KIND, EVIDENCE_OUTCOME, FILE_CHANGE_KIND, issueStatusMeta, runStatusMeta } from '@/lib/status'
 import { formatBytes, formatDateTime, formatDuration, timeAgo } from '@/lib/time'
@@ -52,21 +61,32 @@ function isTab(value: string | null): value is TabId {
   return value === 'run' || value === 'review' || value === 'brief' || value === 'history'
 }
 
+const DIALOG_IDS = ['cancel', 'retry', 'accept', 'rework', 'evaluate', 'integrate'] as const
+type DialogId = (typeof DIALOG_IDS)[number]
+
 export function IssueDetailPage() {
   const { issueId = '' } = useParams()
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
   const toast = useToast()
+  const catalog = useProjectCatalog()
   const detail = useQuery(() => issuesApi.detail(issueId), [issueId])
   const profiles = useQuery(() => profilesApi.list(), [])
-  const [dialog, setDialog] = useState<'cancel' | 'retry' | 'accept' | 'rework' | 'evaluate' | 'integrate' | null>(null)
+  const [dialog, setDialog] = useState<DialogId | null>(null)
   const [applyTarget, setApplyTarget] = useState<Application | null>(null)
   const requestedTab = params.get('tab')
+  const requestedDialog = params.get('dialog')
   const [stickyTab, setStickyTab] = useState<TabId | null>(null)
   useEffect(() => {
     setStickyTab(null)
     setDialog(null)
     setApplyTarget(null)
   }, [issueId])
+  useEffect(() => {
+    if (requestedDialog && (DIALOG_IDS as readonly string[]).includes(requestedDialog)) {
+      setDialog(requestedDialog as DialogId)
+    }
+  }, [requestedDialog])
   useEffect(() => {
     const loaded = detail.data
     if (!loaded || isTab(requestedTab) || loaded.issue.id !== issueId) return
@@ -118,47 +138,49 @@ export function IssueDetailPage() {
     return false
   }
 
-  if (detail.loading) {
-    return (
-      <div className="workspace">
-        <LoadingBlock label="正在加载任务…" />
-      </div>
-    )
-  }
-  if (!detail.data || !issue) {
-    return (
-      <div className="workspace">
-        <div className="workspace-body">
-          <ErrorBox error={detail.error ?? new Error('任务不存在')} onRetry={detail.refetch} />
-        </div>
-      </div>
-    )
-  }
-
   const data = detail.data
-  const meta = issueStatusMeta(issue.status)
-  const dispatchProfile = issue.dispatch.profileId ? profilesById.get(issue.dispatch.profileId) : undefined
-  const stage = describeStage({
-    status: issue.status,
-    accessMode: issue.accessMode,
-    applications: data.applications,
-    acceptedDeliveryId: issue.acceptedDeliveryId,
-    pendingQuestions: data.questions.length,
-    failureDiagnostic,
-  })
-  const canCancel = !TERMINAL_ISSUE.has(issue.status)
-  const canRetry = issue.status === 'failed'
-  const canReview = issue.status === 'awaiting_review'
-  const canEvaluate = data.runs.length > 0 && issue.status !== 'cancelled'
-  const canIntegrate = data.deliveries.length > 0 && issue.status === 'accepted'
-  const reportOnly = issue.accessMode === 'read-only'
-  const readyToWrite = latestReadyApplication(data.applications, issue.acceptedDeliveryId)
-  const tab: TabId = isTab(requestedTab) ? requestedTab : (stickyTab ?? preferredTab(issue.status, data.questions.length))
+  const meta = issue ? issueStatusMeta(issue.status) : null
+  const dispatchProfile = issue?.dispatch.profileId ? profilesById.get(issue.dispatch.profileId) : undefined
+  const project = issue ? catalog.projects.find((item) => item.id === issue.projectId) : undefined
+  const stage =
+    issue && data
+      ? describeStage({
+          status: issue.status,
+          accessMode: issue.accessMode,
+          applications: data.applications,
+          acceptedDeliveryId: issue.acceptedDeliveryId,
+          pendingQuestions: data.questions.length,
+          failureDiagnostic,
+        })
+      : null
+  const canCancel = issue ? !TERMINAL_ISSUE.has(issue.status) : false
+  const canRetry = issue?.status === 'failed'
+  const canReview = issue?.status === 'awaiting_review'
+  const canEvaluate = !!data && data.runs.length > 0 && issue?.status !== 'cancelled'
+  const canIntegrate = !!data && data.deliveries.length > 0 && issue?.status === 'accepted'
+  const reportOnly = issue?.accessMode === 'read-only'
+  const readyToWrite = data && issue ? latestReadyApplication(data.applications, issue.acceptedDeliveryId) : null
+  const tab: TabId = isTab(requestedTab)
+    ? requestedTab
+    : (stickyTab ?? preferredTab(issue?.status ?? 'queued', data?.questions.length ?? 0))
   const projectQuery = params.get('project')
   const backSearch = new URLSearchParams()
   if (projectQuery) backSearch.set('project', projectQuery)
   if (params.get('view') === 'list') backSearch.set('view', 'list')
   const backTo = `/issues${backSearch.toString() ? `?${backSearch.toString()}` : ''}`
+
+  const anyDialogOpen = dialog !== null || applyTarget !== null
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape' || anyDialogOpen) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
+      event.preventDefault()
+      navigate(backTo)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [anyDialogOpen, backTo, navigate])
 
   function selectTab(next: TabId) {
     setStickyTab(next)
@@ -185,131 +207,205 @@ export function IssueDetailPage() {
   }
 
   return (
-    <div className="workspace">
-      {detail.error ? <ErrorBox error={detail.error} onRetry={detail.refetch} /> : null}
-      <header className="workspace-head">
-        <div style={{ minWidth: 0 }}>
-          <div className="crumb">
-            <Link to={backTo}>任务</Link>
-            <StatusPill label={meta.label} color={meta.color} strong />
-            <span>更新于 {timeAgo(issue.updatedAt)}</span>
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 sm:p-6">
+      <motion.div
+        className="absolute inset-0 bg-black/60"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.15 }}
+        onClick={() => navigate(backTo)}
+        aria-hidden="true"
+      />
+      <motion.div
+        layoutId={`issue-${issueId}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="task-detail-title"
+        className="relative flex max-h-[88vh] w-full max-w-[1040px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#141416] shadow-[0_24px_80px_rgb(0_0_0/60%)]"
+        initial={{ opacity: 0, scale: 0.97 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.97 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+      >
+        <header className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-4">
+          {issue ? <StatusIcon status={issue.status} /> : null}
+          <h2 id="task-detail-title" className="min-w-0 truncate text-[13px] font-semibold text-foreground">
+            {issue ? issue.title : '任务'}
+          </h2>
+          <span className="shrink-0 font-mono text-[10.5px] text-tertiary-foreground" title={issueId}>
+            {shortIssueId(issueId)}
+          </span>
+          {project ? <span className="hidden shrink-0 text-[12px] text-tertiary-foreground lg:inline">{project.name}</span> : null}
+          {dispatchProfile ? (
+            <span className="hidden shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground md:flex">
+              <Avatar presetId={dispatchProfile.avatarPresetId} size={18} label={dispatchProfile.name} />
+              {dispatchProfile.name}
+            </span>
+          ) : null}
+          <span className="spacer" />
+          {meta ? <StatusPill label={meta.label} color={meta.color} strong /> : null}
+          <Button variant="ghost" size="icon" className="size-7" onClick={() => navigate(backTo)} aria-label="关闭任务面板（Esc）">
+            <X size={15} strokeWidth={1.75} aria-hidden="true" />
+          </Button>
+        </header>
+
+        {issue && stage ? (
+          <div className="flex h-9 shrink-0 items-center gap-3 border-b border-border px-4">
+            <span className="min-w-0 truncate text-[11.5px] text-tertiary-foreground" title={`${stage.stage} · ${stage.next}`}>
+              <span className="text-muted-foreground">{stage.stage}</span>
+              <span aria-hidden="true"> · </span>
+              {stage.next}
+            </span>
+            <span className="spacer" />
+            <div
+              className="flex items-center gap-0.5 rounded-lg bg-white/[0.05] p-0.5"
+              role="tablist"
+              aria-label="任务内容"
+              aria-orientation="horizontal"
+              onKeyDown={onTabKey}
+            >
+              {TABS.map(([id, label]) => (
+                <button
+                  key={id}
+                  id={`task-tab-${id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === id}
+                  aria-controls="task-panel"
+                  tabIndex={tab === id ? 0 : -1}
+                  onClick={() => selectTab(id)}
+                  className={cn(
+                    'relative rounded-md px-2.5 py-1 text-[11.5px] transition-colors',
+                    tab === id ? 'text-foreground' : 'text-tertiary-foreground hover:text-muted-foreground',
+                  )}
+                >
+                  {tab === id && (
+                    <motion.span
+                      layoutId="detail-tab"
+                      className="absolute inset-0 rounded-md bg-white/[0.09]"
+                      transition={{ type: 'spring', stiffness: 500, damping: 38 }}
+                    />
+                  )}
+                  <span className="relative">{label}</span>
+                </button>
+              ))}
+            </div>
           </div>
-          <h1>{issue.title}</h1>
-        </div>
-        <div className="head-actions">
-          {canRetry ? (
-            <button type="button" className="btn btn-primary" onClick={() => setDialog('retry')}>
-              重试
-            </button>
-          ) : null}
-          {canReview ? (
+        ) : null}
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4" role="tabpanel" id="task-panel" aria-labelledby={`task-tab-${tab}`}>
+          {detail.error ? <ErrorBox error={detail.error} onRetry={detail.refetch} /> : null}
+          {!data || !issue ? (
+            detail.loading ? (
+              <LoadingBlock label="正在打开任务…" />
+            ) : (
+              <ErrorBox error={detail.error ?? new Error('任务不存在')} onRetry={detail.refetch} />
+            )
+          ) : (
             <>
-              <button type="button" className="btn btn-primary" onClick={() => setDialog('accept')}>
-                验收
-              </button>
-              <button type="button" className="btn" onClick={() => setDialog('rework')}>
-                返工
-              </button>
+              {data.questions.length > 0 ? (
+                <section aria-label="待回答的问题" className="mb-3.5">
+                  <div className="mb-2.5 rounded-lg border border-[#57a8eb]/25 bg-[#57a8eb]/10 px-3 py-2 text-[12.5px] text-[#9cc9ee]">执行停在这里。回答下面的问题后，任务才会继续。</div>
+                  {data.questions.map((question) => (
+                    <QuestionCard key={question.id} question={question} onAnswered={() => detail.refetch()} />
+                  ))}
+                </section>
+              ) : null}
+
+              {tab === 'run' ? (
+                <>
+                  <RunsPanel runs={data.runs} currentRunId={issue.currentRunId} profilesById={profilesById} />
+                  <RunMessage key={issue.currentRunId ?? 'unclaimed'} run={data.runs.find((item) => item.id === issue.currentRunId) ?? null} />
+                  <CommentsPanel data={data} onChanged={() => detail.refetch()} onConflict={handleActionError} />
+                  <CheckpointsPanel data={data} onChanged={detail.refetch} onConflict={handleActionError} />
+                </>
+              ) : null}
+              {tab === 'review' ? (
+                <>
+                  <DeliveriesPanel deliveries={data.deliveries} issue={data.issue} onAccept={() => setDialog('accept')} onRework={() => setDialog('rework')} />
+                  {issue.status === 'accepted' || data.applications.length > 0 ? (
+                    <ApplicationsPanel applications={data.applications} acceptedDeliveryId={issue.acceptedDeliveryId} onApply={setApplyTarget} />
+                  ) : data.deliveries.length > 0 ? (
+                    <Section title={null}>
+                      <p className="text-[12.5px] text-muted-foreground">验收之后，才可以准备写入项目的候选。准备和写入都要你单独确认。</p>
+                    </Section>
+                  ) : null}
+                </>
+              ) : null}
+              {tab === 'brief' ? (
+                <>
+                  <TaskPanel data={data} dispatchProfile={dispatchProfile} taskTitles={related.tasks} />
+                  <PlanEditor
+                    key={issue.id}
+                    data={data}
+                    tasks={related.tasks}
+                    tasksLoading={related.loading}
+                    tasksFailed={related.failed}
+                    onChanged={detail.refetch}
+                    onConflict={handleActionError}
+                  />
+                </>
+              ) : null}
+              {tab === 'history' ? (
+                <>
+                  <EventsPanel events={issueEvents} connected={stream.connected} failed={stream.error} onReconnect={stream.reset} />
+                  <EvaluationPanel data={data} onEvaluate={() => setDialog('evaluate')} canEvaluate={canEvaluate} profilesById={profilesById} />
+                </>
+              ) : null}
             </>
-          ) : null}
-          {readyToWrite ? (
-            <button type="button" className={reportOnly ? 'btn' : 'btn btn-primary'} onClick={() => setApplyTarget(readyToWrite)}>
-              确认写入
-            </button>
-          ) : null}
-          {canIntegrate ? (
-            <button type="button" className={!readyToWrite && !reportOnly ? 'btn btn-primary' : 'btn'} onClick={() => setDialog('integrate')}>
-              {reportOnly ? '准备候选（可选）' : '准备候选'}
-            </button>
-          ) : null}
-          {canCancel ? (
-            <button type="button" className="btn btn-danger" onClick={() => setDialog('cancel')}>
-              取消任务
-            </button>
-          ) : null}
+          )}
         </div>
-      </header>
 
-      <section className={`stage ${stage.tone === 'neutral' ? '' : stage.tone}`} aria-label="当前阶段">
-        <div className="stage-kicker">当前阶段 · {stage.stage}</div>
-        <div className="stage-next">{stage.next}</div>
-      </section>
-
-      {data.questions.length > 0 ? (
-        <section className="questions" aria-label="待回答的问题">
-          <div className="notice-box">执行停在这里。回答下面的问题后，任务才会继续。</div>
-          {data.questions.map((question) => (
-            <QuestionCard key={question.id} question={question} onAnswered={() => detail.refetch()} />
-          ))}
-        </section>
-      ) : null}
-
-      <div className="tabs" role="tablist" aria-label="任务内容" aria-orientation="horizontal" onKeyDown={onTabKey}>
-        {TABS.map(([id, label]) => (
-          <button
-            key={id}
-            id={`task-tab-${id}`}
-            type="button"
-            className="tab"
-            role="tab"
-            aria-selected={tab === id}
-            aria-controls="task-panel"
-            tabIndex={tab === id ? 0 : -1}
-            onClick={() => selectTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <div className="workspace-body" role="tabpanel" id="task-panel" aria-labelledby={`task-tab-${tab}`}>
-        {tab === 'run' ? (
-          <>
-            <RunsPanel runs={data.runs} currentRunId={issue.currentRunId} profilesById={profilesById} />
-            <RunMessage key={issue.currentRunId ?? 'unclaimed'} run={data.runs.find((item) => item.id === issue.currentRunId) ?? null} />
-            <CommentsPanel data={data} onChanged={() => detail.refetch()} onConflict={handleActionError} />
-            <CheckpointsPanel data={data} onChanged={detail.refetch} onConflict={handleActionError} />
-          </>
-        ) : null}
-        {tab === 'review' ? (
-          <>
-            <DeliveriesPanel deliveries={data.deliveries} issue={data.issue} onAccept={() => setDialog('accept')} onRework={() => setDialog('rework')} />
-            {issue.status === 'accepted' || data.applications.length > 0 ? (
-              <ApplicationsPanel applications={data.applications} acceptedDeliveryId={issue.acceptedDeliveryId} onApply={setApplyTarget} />
-            ) : data.deliveries.length > 0 ? (
-              <p className="muted">验收之后，才可以准备写入项目的候选。准备和写入都要你单独确认。</p>
+        {issue ? (
+          <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-border bg-[#141416] px-4">
+            {canRetry ? (
+              <Button size="sm" onClick={() => setDialog('retry')}>
+                重试
+              </Button>
             ) : null}
-          </>
+            {canReview ? (
+              <>
+                <Button size="sm" onClick={() => setDialog('accept')}>
+                  验收
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setDialog('rework')}>
+                  返工
+                </Button>
+              </>
+            ) : null}
+            {readyToWrite ? (
+              <Button size="sm" variant={reportOnly ? 'secondary' : 'default'} onClick={() => setApplyTarget(readyToWrite)}>
+                确认写入
+              </Button>
+            ) : null}
+            {canIntegrate ? (
+              <Button size="sm" variant={!readyToWrite && !reportOnly ? 'default' : 'secondary'} onClick={() => setDialog('integrate')}>
+                {reportOnly ? '准备候选（可选）' : '准备候选'}
+              </Button>
+            ) : null}
+            <span className="spacer" />
+            <span className="text-[11px] text-tertiary-foreground">更新于 {timeAgo(issue.updatedAt)}</span>
+            {canCancel ? (
+              <Button size="sm" variant="destructive" onClick={() => setDialog('cancel')}>
+                取消任务
+              </Button>
+            ) : null}
+          </footer>
         ) : null}
-        {tab === 'brief' ? (
-          <>
-            <TaskPanel data={data} dispatchProfile={dispatchProfile} taskTitles={related.tasks} />
-            <PlanEditor
-              key={issue.id}
-              data={data}
-              tasks={related.tasks}
-              tasksLoading={related.loading}
-              tasksFailed={related.failed}
-              onChanged={detail.refetch}
-              onConflict={handleActionError}
-            />
-          </>
-        ) : null}
-        {tab === 'history' ? (
-          <>
-            <EventsPanel events={issueEvents} connected={stream.connected} failed={stream.error} onReconnect={stream.reset} />
-            <EvaluationPanel data={data} onEvaluate={() => setDialog('evaluate')} canEvaluate={canEvaluate} profilesById={profilesById} />
-          </>
-        ) : null}
-      </div>
 
-      <CancelDialog open={dialog === 'cancel'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('已请求取消'); detail.refetch() }} onConflict={handleActionError} />
-      <RetryDialog open={dialog === 'retry'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('任务已重新排队'); detail.refetch() }} onConflict={handleActionError} />
-      <AcceptDialog open={dialog === 'accept'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('交付已验收'); detail.refetch() }} onConflict={handleActionError} />
-      <ReworkDialog open={dialog === 'rework'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('已发回返工'); detail.refetch() }} onConflict={handleActionError} />
-      <EvaluateDialog open={dialog === 'evaluate'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('评价已保存'); detail.refetch() }} onConflict={handleActionError} />
-      <IntegrateDialog open={dialog === 'integrate'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('已创建候选'); detail.refetch() }} onConflict={handleActionError} />
-      <ApplyDialog application={applyTarget} onClose={() => setApplyTarget(null)} onDone={() => { setApplyTarget(null); toast.notify('已请求写入项目'); detail.refetch() }} />
+        {data ? (
+          <>
+            <CancelDialog open={dialog === 'cancel'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('已请求取消'); detail.refetch() }} onConflict={handleActionError} />
+            <RetryDialog open={dialog === 'retry'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('任务已重新排队'); detail.refetch() }} onConflict={handleActionError} />
+            <AcceptDialog open={dialog === 'accept'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('交付已验收'); detail.refetch() }} onConflict={handleActionError} />
+            <ReworkDialog open={dialog === 'rework'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('已发回返工'); detail.refetch() }} onConflict={handleActionError} />
+            <EvaluateDialog open={dialog === 'evaluate'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('评价已保存'); detail.refetch() }} onConflict={handleActionError} />
+            <IntegrateDialog open={dialog === 'integrate'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('已创建候选'); detail.refetch() }} onConflict={handleActionError} />
+            <ApplyDialog application={applyTarget} onClose={() => setApplyTarget(null)} onDone={() => { setApplyTarget(null); toast.notify('已请求写入项目'); detail.refetch() }} />
+          </>
+        ) : null}
+      </motion.div>
     </div>
   )
 }
@@ -326,12 +422,11 @@ function TaskPanel({
   const { issue } = data
   const titleById = new Map(taskTitles.map((task) => [task.id, task.title]))
   return (
-    <section className="panel" aria-label="任务说明">
-      <h2 className="section-title">要做什么</h2>
+    <Section title="要做什么" aria-label="任务说明">
       <p className="prose">{issue.description}</p>
       {issue.acceptanceCriteria.length > 0 ? (
         <>
-          <h3 className="field-label" style={{ marginBottom: 6 }}>怎样算做完</h3>
+          <h3 className="mb-1.5 mt-3 text-[12px] font-medium text-muted-foreground">怎样算做完</h3>
           <ul className="list-plain checklist">
             {issue.acceptanceCriteria.map((criterion, index) => (
               <li key={index}>{criterion}</li>
@@ -408,7 +503,7 @@ function TaskPanel({
           ) : null}
         </dl>
       </details>
-    </section>
+    </Section>
   )
 }
 
@@ -479,13 +574,14 @@ function PlanEditor({
   if (!canEdit && !editing) return null
   const advancedInitiallyOpen = (issue.ownedPaths?.length ?? 0) > 0 || (issue.readOnlyPaths?.length ?? 0) > 0 || issue.accessMode === 'read-only' || issue.attendance === 'bounded-unattended' || issue.isolationRequirement === 'full'
   return (
-    <section className="panel" aria-label="执行前可改的安排">
-      <h2 className="section-title">执行前可改的安排</h2>
+    <Section title="执行前可改的安排" aria-label="执行前可改的安排">
       <p className="muted small">第一次执行开始之前，可以改依赖、路径、只读范围、值守和隔离。开始之后这些内容就冻结了。</p>
       {!editing ? (
-        <button type="button" className="btn btn-sm" onClick={start}>修改依赖和范围</button>
+        <div className="mt-4">
+          <Button size="sm" variant="secondary" onClick={start}>修改依赖和范围</Button>
+        </div>
       ) : (
-        <form onSubmit={(event) => void save(event)}>
+        <form className="mt-3" onSubmit={(event) => void save(event)}>
           <PlanFields
             prefix="issue-plan"
             dependsOn={dependsOn}
@@ -508,13 +604,13 @@ function PlanEditor({
           />
           {error ? <ErrorBox error={error} /> : null}
           {!canEdit ? <div className="notice-box">任务已经开始或状态变了，不能再改。请刷新。</div> : null}
-          <div className="actions-row">
-            <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !canEdit}>{busy ? '正在保存…' : '保存'}</button>
-            <button type="button" className="btn btn-sm" onClick={() => setEditing(false)} disabled={busy}>取消</button>
+          <div className="mt-4 flex gap-2">
+            <Button type="submit" size="sm" disabled={busy || !canEdit}>{busy ? '正在保存…' : '保存'}</Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => setEditing(false)} disabled={busy}>取消</Button>
           </div>
         </form>
       )}
-    </section>
+    </Section>
   )
 }
 
@@ -559,21 +655,24 @@ function CheckpointsPanel({ data, onChanged, onConflict }: { data: IssueDetail; 
 
   const saved = checkpoints.data ?? []
   if (!checkpoints.loading && saved.length === 0 && terminalRuns.length === 0) {
-    return <p className="muted">还没有检查点。检查点只保存未完成的文件，不能当作交付来验收或写入。</p>
+    return (
+      <Section title="检查点" aria-label="检查点">
+        <EmptyState title="还没有检查点" hint="检查点只保存未完成的文件，不能当作交付来验收或写入。" />
+      </Section>
+    )
   }
 
   return (
-    <section className="panel" aria-label="检查点">
-      <h2 className="section-title">检查点 <span className="count">{saved.length}</span></h2>
+    <Section title="检查点" count={saved.length} aria-label="检查点">
       <p className="muted small">检查点保存还没完成的文件。继续执行要你明确选择。它不能被验收，也不能写入项目。</p>
       {checkpoints.error ? <ErrorBox error={checkpoints.error} onRetry={checkpoints.refetch} /> : null}
       {error ? <ErrorBox error={error} /> : null}
       {terminalRuns.length > 0 ? (
-        <div className="actions-row">
+        <div className="mt-4 flex flex-wrap gap-2">
           {terminalRuns.map((run) => (
-            <button key={run.id} type="button" className="btn btn-sm" disabled={busy !== null} onClick={() => void create(run.id)}>
+            <Button key={run.id} size="sm" variant="secondary" disabled={busy !== null} onClick={() => void create(run.id)}>
               保存第 {run.attempt} 次执行的检查点
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}
@@ -582,7 +681,7 @@ function CheckpointsPanel({ data, onChanged, onConflict }: { data: IssueDetail; 
         <ul className="list-plain">
           {[...saved].reverse().map((checkpoint) => (
             <li key={checkpoint.id}>
-              <div className="dispatch-project">
+              <div className="flex items-baseline justify-between gap-3">
                 <strong>{formatDateTime(checkpoint.createdAt)}</strong>
                 <span className="muted small">{checkpoint.files.length} 个文件</span>
               </div>
@@ -594,9 +693,11 @@ function CheckpointsPanel({ data, onChanged, onConflict }: { data: IssueDetail; 
                 </div>
               ))}
               {canResume ? (
-                <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={() => void resume(checkpoint)}>
-                  从这里继续
-                </button>
+                <div className="mt-4">
+                  <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => void resume(checkpoint)}>
+                    从这里继续
+                  </Button>
+                </div>
               ) : null}
               <details className="fold">
                 <summary>检查点编号</summary>
@@ -606,7 +707,7 @@ function CheckpointsPanel({ data, onChanged, onConflict }: { data: IssueDetail; 
           ))}
         </ul>
       ) : null}
-    </section>
+    </Section>
   )
 }
 
@@ -643,8 +744,7 @@ function CommentsPanel({
   }
 
   return (
-    <section className="panel" aria-label="补充说明">
-      <h2 className="section-title">补充说明 <span className="count">{data.comments.length}</span></h2>
+    <Section title="补充说明" count={data.comments.length} aria-label="补充说明">
       {data.comments.length > 0 ? (
         <ul className="list-plain" style={{ marginBottom: 12 }}>
           {data.comments.map((comment) => (
@@ -658,20 +758,19 @@ function CommentsPanel({
           ))}
         </ul>
       ) : (
-        <p className="muted small">还没有补充。执行过程中可以在这里追加要求，内容会先保存下来。</p>
+        <EmptyState title="还没有补充" hint="执行过程中可以在这里追加要求，内容会先保存下来。" />
       )}
       <form onSubmit={submit}>
-        <div className="field" style={{ marginBottom: 8 }}>
-          <label className="field-label" htmlFor="comment-text">追加补充</label>
-          <textarea id="comment-text" className="textarea" rows={2} value={text} disabled={busy} onChange={(event) => setText(event.target.value)} />
-        </div>
+        <Field label="追加补充" htmlFor="comment-text">
+          <Textarea id="comment-text" rows={2} value={text} disabled={busy} onChange={(event) => setText(event.target.value)} />
+        </Field>
         {error ? <ErrorBox error={error} /> : null}
         {lastReport ? <div className="ok-box" role="status">{lastReport}</div> : null}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-          <button type="submit" className="btn" disabled={!text.trim() || busy}>{busy ? '正在提交…' : '提交补充'}</button>
+        <div className="mt-4 flex justify-end">
+          <Button type="submit" variant="secondary" disabled={!text.trim() || busy}>{busy ? '正在提交…' : '提交补充'}</Button>
         </div>
       </form>
-    </section>
+    </Section>
   )
 }
 
@@ -680,7 +779,13 @@ function RunMessage({ run }: { run: Run | null }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [report, setReport] = useState<string | null>(null)
-  if (!run) return <p className="muted">还没有执行。开始之后，可以在这里给正在运行的实例发消息。</p>
+  if (!run) {
+    return (
+      <Section title="给执行发消息" aria-label="给执行发消息">
+        <EmptyState title="还没有执行" hint="开始之后，可以在这里给正在运行的实例发消息。" />
+      </Section>
+    )
+  }
   const active = ACTIVE_RUN.has(run.status)
 
   async function submit(event: FormEvent) {
@@ -701,24 +806,24 @@ function RunMessage({ run }: { run: Run | null }) {
   }
 
   return (
-    <section className="panel" aria-label="给执行发消息">
-      <h2 className="section-title">
-        给这次执行发消息
-        <Link to={`/runs/${encodeURIComponent(run.id)}`}>打开执行记录</Link>
-      </h2>
+    <Section
+      title="给这次执行发消息"
+      aria-label="给执行发消息"
+      actions={<Link to={`/runs/${encodeURIComponent(run.id)}`} className="text-[11.5px] text-muted-foreground transition-colors hover:text-foreground">打开执行记录</Link>}
+    >
       {active ? (
         <form onSubmit={submit}>
-          <textarea className="textarea" rows={3} aria-label="消息内容" value={text} disabled={busy} onChange={(event) => setText(event.target.value)} placeholder="补充指令或上下文" />
+          <Textarea rows={3} aria-label="消息内容" value={text} disabled={busy} onChange={(event) => setText(event.target.value)} placeholder="补充指令或上下文" />
           {error ? <ErrorBox error={error} /> : null}
           {report ? <div className="ok-box" role="status">{report}</div> : null}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-            <button type="submit" className="btn btn-primary" disabled={!text.trim() || busy}>{busy ? '正在发送…' : '发送'}</button>
+          <div className="mt-4 flex justify-end">
+            <Button type="submit" disabled={!text.trim() || busy}>{busy ? '正在发送…' : '发送'}</Button>
           </div>
         </form>
       ) : (
         <p className="muted small">这次执行已经结束，不能再发消息。记录还在执行页里。</p>
       )}
-    </section>
+    </Section>
   )
 }
 
@@ -734,30 +839,30 @@ function EventsPanel({
   onReconnect: () => void
 }) {
   return (
-    <section className="panel" aria-label="发生过的事">
-      <h2 className="section-title">
-        发生过的事 <span className="count">{events.length}</span>
-        <span className={`pill${connected ? ' pill-strong' : ''}`} role="status">
-          <Dot color={connected ? 'var(--st-ok)' : 'var(--st-off)'} />
-          {connected ? '正在接收新事件' : '没有连上实时事件'}
-        </span>
-      </h2>
+    <Section
+      title="发生过的事"
+      count={events.length}
+      aria-label="发生过的事"
+      actions={
+        <StatusPill label={connected ? '正在接收新事件' : '没有连上实时事件'} color={connected ? 'var(--st-ok)' : 'var(--st-off)'} strong={connected} />
+      }
+    >
       {failed && !connected ? (
-        <div className="notice-box" style={{ marginBottom: 8 }}>
-          实时连接中断了，正在重试。
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onReconnect}>现在重连</button>
+        <div className="notice-box mb-2 flex items-center gap-2">
+          <span className="flex-1">实时连接中断了，正在重试。</span>
+          <Button variant="ghost" size="sm" onClick={onReconnect}>现在重连</Button>
         </div>
       ) : null}
       {events.length === 0 ? (
-        <p className="muted small">还没有事件。任务被领取、执行和交付时，会记在这里。没有事件就不表示有进度。</p>
+        <EmptyState title="还没有事件" hint="任务被领取、执行和交付时，会记在这里。没有事件就不表示有进度。" />
       ) : (
-        <div className="events">
+        <div>
           {[...events].reverse().map((event) => (
             <EventLine key={event.sequence} event={event} />
           ))}
         </div>
       )}
-    </section>
+    </Section>
   )
 }
 
@@ -773,10 +878,9 @@ function RunsPanel({
   const anyActive = runs.some((run) => ACTIVE_RUN.has(run.status))
   const now = useNow(anyActive)
   return (
-    <section className="panel" aria-label="执行">
-      <h2 className="section-title">执行 <span className="count">{runs.length}</span></h2>
+    <Section title="执行" count={runs.length} aria-label="执行">
       {runs.length === 0 ? (
-        <p className="muted small">还没有人领取这张任务。</p>
+        <EmptyState title="还没有人领取这张任务" />
       ) : (
         <ul className="list-plain">
           {[...runs].reverse().map((run) => {
@@ -785,7 +889,7 @@ function RunsPanel({
             const duration = formatDuration(run.startedAt, run.endedAt, now)
             return (
               <li key={run.id}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div className="flex flex-wrap items-center gap-2">
                   <Dot color={meta.color} />
                   <Link to={`/runs/${encodeURIComponent(run.id)}`}>第 {run.attempt} 次执行</Link>
                   {run.id === currentRunId ? <span className="pill pill-strong">当前</span> : null}
@@ -794,7 +898,7 @@ function RunsPanel({
                     {duration ? ` · ${duration}` : ''}
                   </span>
                 </div>
-                <div className="row-meta">
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11.5px] text-tertiary-foreground">
                   {profile ? (
                     <span className="task-owner">
                       <Avatar presetId={profile.avatarPresetId} size={16} label={profile.name} />
@@ -810,7 +914,7 @@ function RunsPanel({
           })}
         </ul>
       )}
-    </section>
+    </Section>
   )
 }
 
@@ -827,18 +931,25 @@ function DeliveriesPanel({
 }) {
   const canReview = issue.status === 'awaiting_review'
   if (deliveries.length === 0) {
-    return <p className="muted">执行结束后，冻结的交付会出现在这里，等你验收。现在还没有。</p>
+    return (
+      <Section title="冻结交付" aria-label="交付">
+        <EmptyState title="还没有交付" hint="执行结束后，冻结的交付会出现在这里，等你验收。" />
+      </Section>
+    )
   }
   return (
     <section aria-label="交付">
-      <h2 className="section-title">冻结交付 <span className="count">{deliveries.length}</span></h2>
+      <div className="mb-2.5 flex items-center gap-2">
+        <h2 className="text-[11px] font-medium tracking-[0.04em] text-tertiary-foreground">冻结交付</h2>
+        <span className="flex h-4 min-w-4 items-center justify-center rounded-lg bg-white/[0.07] px-1.5 text-[10.5px] tabular-nums text-muted-foreground">{deliveries.length}</span>
+      </div>
       {[...deliveries].reverse().map((delivery, reverseIndex) => {
         const summary = visibleAssistantReply(delivery.summary)
         const reply = visibleAssistantReply(delivery.finalResponse ?? '')
         const report = summary || reply || '交付已生成。下面是文件和记录下来的证据。'
         return (
-          <article key={delivery.id} className="panel" style={{ marginTop: reverseIndex === 0 ? 0 : 12 }}>
-            <div className="dispatch-project">
+          <article key={delivery.id} className="rounded-xl border border-white/[0.04] bg-card p-4" style={{ marginTop: reverseIndex === 0 ? 0 : 12 }}>
+            <div className="flex items-baseline justify-between gap-3">
               <strong>{formatDateTime(delivery.createdAt)}</strong>
               <span>{issue.acceptedDeliveryId === delivery.id ? <span className="pill pill-strong">已验收的那一份</span> : null}</span>
             </div>
@@ -849,16 +960,16 @@ function DeliveriesPanel({
                 <MarkdownView text={reply} />
               </details>
             ) : null}
-            <h3 className="field-label" style={{ margin: '12px 0 6px' }}>文件</h3>
+            <h3 className="my-3 mb-1.5 text-[12px] font-medium text-muted-foreground">文件</h3>
             <DeliveryReview delivery={delivery} />
-            <h3 className="field-label" style={{ margin: '12px 0 6px' }}>记录下来的证据</h3>
+            <h3 className="my-3 mb-1.5 text-[12px] font-medium text-muted-foreground">记录下来的证据</h3>
             <p className="evidence-note">验证证据来自实际跑过的检查。模型自述和生命周期记录只说明当时说了什么或发生了什么，不能当成验证通过。</p>
             {delivery.evidence.length === 0 ? <p className="muted small">这份交付没有附带证据记录。</p> : (
               <ul className="list-plain">
                 {delivery.evidence.map((evidence, index) => {
                   const outcome = EVIDENCE_OUTCOME[evidence.outcome]
                   return (
-                    <li key={index} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+                    <li key={index} className="flex items-baseline gap-2">
                       <Dot color={outcome.color} />
                       <span>
                         {evidence.label}
@@ -881,9 +992,9 @@ function DeliveriesPanel({
               {delivery.finalResponse ? <JsonDetails data={reply || delivery.finalResponse} summary="原始回复文本" /> : null}
             </details>
             {canReview ? (
-              <div className="actions-row" style={{ marginTop: 8 }}>
-                <button type="button" className="btn btn-primary btn-sm" onClick={onAccept}>验收</button>
-                <button type="button" className="btn btn-sm" onClick={onRework}>返工</button>
+              <div className="mt-4 flex gap-2">
+                <Button size="sm" onClick={onAccept}>验收</Button>
+                <Button size="sm" variant="secondary" onClick={onRework}>返工</Button>
               </div>
             ) : null}
           </article>
@@ -907,12 +1018,11 @@ function EvaluationPanel({
   const evaluation = data.evaluation
   const profile = evaluation ? profilesById.get(evaluation.profileId) : undefined
   return (
-    <section className="panel" aria-label="评价">
-      <h2 className="section-title">评价</h2>
+    <Section title="评价" aria-label="评价">
       {evaluation && evaluation.active ? (
         <div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-            <strong style={{ fontSize: 22 }}>{evaluation.score}</strong>
+          <div className="mb-1.5 flex items-baseline gap-2">
+            <strong className="text-[22px]">{evaluation.score}</strong>
             <span className="muted">/ 5</span>
           </div>
           {evaluation.comment ? <p className="prose">{evaluation.comment}</p> : null}
@@ -921,14 +1031,14 @@ function EvaluationPanel({
           </p>
         </div>
       ) : (
-        <p className="muted small">还没有评价。分数属于这张任务，并记到当时使用的执行配置上。没打分不会当成 0 分。</p>
+        <EmptyState title="还没有评价" hint="分数属于这张任务，并记到当时使用的执行配置上。没打分不会当成 0 分。" />
       )}
       {canEvaluate ? (
-        <div style={{ marginTop: 10 }}>
-          <button type="button" className="btn" onClick={onEvaluate}>{evaluation && evaluation.active ? '修改评价' : '写评价'}</button>
+        <div className="mt-4">
+          <Button variant="secondary" onClick={onEvaluate}>{evaluation && evaluation.active ? '修改评价' : '写评价'}</Button>
         </div>
       ) : null}
-    </section>
+    </Section>
   )
 }
 
@@ -945,13 +1055,12 @@ function ApplicationsPanel({
   const writable = latestReadyApplication(applications, acceptedDeliveryId)
   const hasObsolete = applications.some((item) => item.deliveryId !== acceptedDeliveryId)
   return (
-    <section className="panel" aria-label="写入项目">
-      <h2 className="section-title">写入项目 <span className="count">{applications.length}</span></h2>
+    <Section title="写入项目" count={applications.length} aria-label="写入项目">
       <p className="muted small">
         只有当前验收的交付可以准备和写入。
         {hasObsolete ? '更早的候选留在这里作记录，不能再确认写入。' : '候选准备好之后，仍要你确认才会改本地项目。'}
       </p>
-      {applications.length === 0 ? <p className="muted small">还没有候选。</p> : (
+      {applications.length === 0 ? <EmptyState title="还没有候选" /> : (
         <ul className="list-plain">
           {[...applications].reverse().map((application) => {
             const meta = applicationStatusMeta(application.status)
@@ -959,15 +1068,15 @@ function ApplicationsPanel({
             const troubled = ['failed', 'recovery_required', 'conflict'].includes(application.status)
             return (
               <li key={application.id}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div className="flex flex-wrap items-center gap-2">
                   <StatusPill label={meta.label} color={meta.color} />
                   {current ? null : <span className="pill">更早的交付，不能再写入</span>}
-                  <span className="actions-row" style={{ marginLeft: 'auto' }}>
-                    <button type="button" className="btn btn-ghost btn-sm" aria-expanded={expanded === application.id} onClick={() => setExpanded((currentId) => (currentId === application.id ? null : application.id))}>
+                  <span className="ml-auto flex items-center gap-2">
+                    <Button variant="ghost" size="sm" aria-expanded={expanded === application.id} onClick={() => setExpanded((currentId) => (currentId === application.id ? null : application.id))}>
                       {expanded === application.id ? '收起' : '诊断'}
-                    </button>
+                    </Button>
                     {writable?.id === application.id ? (
-                      <button type="button" className="btn btn-sm" onClick={() => onApply(application)}>确认写入</button>
+                      <Button size="sm" variant="secondary" onClick={() => onApply(application)}>确认写入</Button>
                     ) : null}
                   </span>
                 </div>
@@ -996,7 +1105,7 @@ function ApplicationsPanel({
           })}
         </ul>
       )}
-    </section>
+    </Section>
   )
 }
 
@@ -1013,7 +1122,7 @@ function ApplicationDiagnostics({ applicationId }: { applicationId: string }) {
             {detail.data.evidence.map((evidence, index) => {
               const outcome = EVIDENCE_OUTCOME[evidence.outcome]
               return (
-                <li key={index} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+                <li key={index} className="flex items-baseline gap-2">
                   <Dot color={outcome.color} />
                   <span>{evidence.label}<span className="muted">（{EVIDENCE_KIND[evidence.kind]} · {outcome.label}）</span></span>
                 </li>
@@ -1074,7 +1183,7 @@ function CancelDialog({ open, onClose, data, onDone, onConflict }: ActionDialogP
     }
   }
   return (
-    <Dialog open={open} onClose={onClose} title="取消任务" busy={busy} footer={<><button type="button" className="btn" onClick={onClose} disabled={busy}>保留任务</button><button type="button" className="btn btn-danger" onClick={() => void confirm()} disabled={busy}>{busy ? '正在取消…' : '确认取消'}</button></>}>
+    <Dialog open={open} onClose={onClose} title="取消任务" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>保留任务</Button><Button variant="destructive" onClick={() => void confirm()} disabled={busy}>{busy ? '正在取消…' : '确认取消'}</Button></>}>
       <p style={{ marginTop: 0 }}>将请求取消「{data.issue.title}」。正在执行的实例会收到取消信号。已经产生的记录和交付还在。</p>
       {error ? <ErrorBox error={error} /> : null}
     </Dialog>
@@ -1098,7 +1207,7 @@ function RetryDialog({ open, onClose, data, onDone, onConflict }: ActionDialogPr
     }
   }
   return (
-    <Dialog open={open} onClose={onClose} title="重试任务" busy={busy} footer={<><button type="button" className="btn" onClick={onClose} disabled={busy}>先不重试</button><button type="button" className="btn btn-primary" onClick={() => void confirm()} disabled={busy}>{busy ? '正在重试…' : '确认重试'}</button></>}>
+    <Dialog open={open} onClose={onClose} title="重试任务" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>先不重试</Button><Button onClick={() => void confirm()} disabled={busy}>{busy ? '正在重试…' : '确认重试'}</Button></>}>
       <p style={{ marginTop: 0 }}>把失败的「{data.issue.title}」重新放回队列。以前的执行、交付和评价都保留。</p>
       {error ? <ErrorBox error={error} /> : null}
     </Dialog>
@@ -1138,14 +1247,19 @@ function AcceptDialog({ open, onClose, data, onDone, onConflict }: ActionDialogP
     }
   }
   return (
-    <Dialog open={open} onClose={onClose} title="验收交付" busy={busy} footer={<><button type="button" className="btn" onClick={onClose} disabled={busy}>再看看</button><button type="button" className="btn btn-primary" onClick={() => void confirm()} disabled={!deliveryId || busy}>{busy ? '正在验收…' : '确认验收'}</button></>}>
+    <Dialog open={open} onClose={onClose} title="验收交付" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>再看看</Button><Button onClick={() => void confirm()} disabled={!deliveryId || busy}>{busy ? '正在验收…' : '确认验收'}</Button></>}>
       <p style={{ marginTop: 0 }}>验收只确认这份冻结交付符合要求。它不会把文件写入项目。写入需要之后再准备候选，并单独确认。只读报告可以在验收后结束。</p>
       <Field label="要验收的交付" htmlFor="accept-delivery">
-        <select id="accept-delivery" className="select" value={deliveryId} onChange={(event) => setDeliveryId(event.target.value)}>
-          {data.deliveries.map((delivery, index) => (
-            <option key={delivery.id} value={delivery.id}>第 {index + 1} 份 · {formatDateTime(delivery.createdAt)}</option>
-          ))}
-        </select>
+        <Select value={deliveryId} onValueChange={setDeliveryId}>
+          <SelectTrigger id="accept-delivery" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {data.deliveries.map((delivery, index) => (
+              <SelectItem key={delivery.id} value={delivery.id}>第 {index + 1} 份 · {formatDateTime(delivery.createdAt)}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </Field>
       {error ? <ErrorBox error={error} /> : null}
     </Dialog>
@@ -1179,17 +1293,22 @@ function ReworkDialog({ open, onClose, data, onDone, onConflict }: ActionDialogP
     }
   }
   return (
-    <Dialog open={open} onClose={onClose} title="发回返工" busy={busy} footer={<><button type="button" className="btn" onClick={onClose} disabled={busy}>取消</button><button type="button" className="btn btn-primary" onClick={() => void confirm()} disabled={!deliveryId || !instructions.trim() || busy}>{busy ? '正在发回…' : '发回返工'}</button></>}>
+    <Dialog open={open} onClose={onClose} title="发回返工" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>取消</Button><Button onClick={() => void confirm()} disabled={!deliveryId || !instructions.trim() || busy}>{busy ? '正在发回…' : '发回返工'}</Button></>}>
       <p style={{ marginTop: 0 }}>返工把任务退回队列，历史执行和交付都保留。</p>
       <Field label="基于哪一份交付" htmlFor="rework-delivery">
-        <select id="rework-delivery" className="select" value={deliveryId} onChange={(event) => setDeliveryId(event.target.value)}>
-          {data.deliveries.map((delivery, index) => (
-            <option key={delivery.id} value={delivery.id}>第 {index + 1} 份 · {formatDateTime(delivery.createdAt)}</option>
-          ))}
-        </select>
+        <Select value={deliveryId} onValueChange={setDeliveryId}>
+          <SelectTrigger id="rework-delivery" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {data.deliveries.map((delivery, index) => (
+              <SelectItem key={delivery.id} value={delivery.id}>第 {index + 1} 份 · {formatDateTime(delivery.createdAt)}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </Field>
       <Field label="要改什么" htmlFor="rework-instructions" hint="这些说明会交给下一次执行。">
-        <textarea id="rework-instructions" className="textarea" rows={4} value={instructions} onChange={(event) => setInstructions(event.target.value)} />
+        <Textarea id="rework-instructions" rows={4} value={instructions} onChange={(event) => setInstructions(event.target.value)} />
       </Field>
       {error ? <ErrorBox error={error} /> : null}
     </Dialog>
@@ -1236,33 +1355,58 @@ function EvaluateDialog({ open, onClose, data, onDone, onConflict }: ActionDialo
     }
   }
   return (
-    <Dialog open={open} onClose={onClose} title="评价任务" busy={busy} footer={<><button type="button" className="btn" onClick={onClose} disabled={busy}>取消</button><button type="button" className="btn btn-primary" onClick={() => void confirm()} disabled={!runId || score < 1 || busy}>{busy ? '正在保存…' : '保存评价'}</button></>}>
+    <Dialog open={open} onClose={onClose} title="评价任务" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>取消</Button><Button onClick={() => void confirm()} disabled={!runId || score < 1 || busy}>{busy ? '正在保存…' : '保存评价'}</Button></>}>
       <p style={{ marginTop: 0 }}>1 到 5 分，属于这张任务。执行配置的分数由这些评价汇总。修改会保留旧记录。</p>
       <Field label="分值" htmlFor="eval-score">
-        <div className="score-picker" id="eval-score" role="radiogroup" aria-label="分值 1 到 5">
+        <div className="flex gap-1.5" id="eval-score" role="radiogroup" aria-label="分值 1 到 5">
           {[1, 2, 3, 4, 5].map((value) => (
-            <button key={value} type="button" className="score-btn" role="radio" aria-checked={score === value} aria-pressed={score === value} onClick={() => setScore(value)}>{value}</button>
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={score === value}
+              aria-pressed={score === value}
+              onClick={() => setScore(value)}
+              className={cn(
+                'flex size-8 items-center justify-center rounded-lg border text-[13px] transition-colors',
+                score === value
+                  ? 'border-primary bg-primary text-white'
+                  : 'border-white/[0.08] bg-white/[0.04] text-muted-foreground hover:bg-white/[0.08]',
+              )}
+            >
+              {value}
+            </button>
           ))}
         </div>
       </Field>
       <Field label="意见" htmlFor="eval-comment">
-        <textarea id="eval-comment" className="textarea" rows={3} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="交付质量、沟通，以及要改进的地方" />
+        <Textarea id="eval-comment" rows={3} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="交付质量、沟通，以及要改进的地方" />
       </Field>
       <Field label="记到哪一次执行" htmlFor="eval-run" hint="分数记到这次执行使用的那一版配置上。">
-        <select id="eval-run" className="select" value={runId} onChange={(event) => setRunId(event.target.value)}>
-          {data.runs.map((run) => (
-            <option key={run.id} value={run.id}>第 {run.attempt} 次 · {runStatusMeta(run.status).label}</option>
-          ))}
-        </select>
+        <Select value={runId} onValueChange={setRunId}>
+          <SelectTrigger id="eval-run" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {data.runs.map((run) => (
+              <SelectItem key={run.id} value={run.id}>第 {run.attempt} 次 · {runStatusMeta(run.status).label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </Field>
       {data.deliveries.length > 0 ? (
         <Field label="关联交付（可选）" htmlFor="eval-delivery">
-          <select id="eval-delivery" className="select" value={deliveryId} onChange={(event) => setDeliveryId(event.target.value)}>
-            <option value="">不关联</option>
-            {data.deliveries.map((delivery, index) => (
-              <option key={delivery.id} value={delivery.id}>第 {index + 1} 份 · {formatDateTime(delivery.createdAt)}</option>
-            ))}
-          </select>
+          <Select value={deliveryId || '__none__'} onValueChange={(value) => setDeliveryId(value === '__none__' ? '' : value)}>
+            <SelectTrigger id="eval-delivery" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none__">不关联</SelectItem>
+              {data.deliveries.map((delivery, index) => (
+                <SelectItem key={delivery.id} value={delivery.id}>第 {index + 1} 份 · {formatDateTime(delivery.createdAt)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </Field>
       ) : null}
       {error ? <ErrorBox error={error} /> : null}
@@ -1298,7 +1442,7 @@ function IntegrateDialog({ open, onClose, data, onDone, onConflict }: ActionDial
   }
   const accepted = data.deliveries.find((item) => item.id === data.issue.acceptedDeliveryId)
   return (
-    <Dialog open={open} onClose={onClose} title="准备写入候选" busy={busy} footer={<><button type="button" className="btn" onClick={onClose} disabled={busy}>取消</button><button type="button" className="btn btn-primary" onClick={() => void confirm()} disabled={!deliveryId || busy}>{busy ? '正在准备…' : '创建候选'}</button></>}>
+    <Dialog open={open} onClose={onClose} title="准备写入候选" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>取消</Button><Button onClick={() => void confirm()} disabled={!deliveryId || busy}>{busy ? '正在准备…' : '创建候选'}</Button></>}>
       <p style={{ marginTop: 0 }}>这一步只准备候选，不会改本地项目。候选就绪后，还要你再确认一次才会写入。只读报告可以不进行这一步。更早的交付不能再准备写入。</p>
       {accepted ? (
         <p>使用当前验收的交付，时间 {formatDateTime(accepted.createdAt)}。</p>
@@ -1338,7 +1482,7 @@ function ApplyDialog({
     }
   }
   return (
-    <Dialog open={application !== null} onClose={onClose} title="确认写入项目" busy={busy} footer={<><button type="button" className="btn" onClick={onClose} disabled={busy}>先不写入</button><button type="button" className="btn btn-primary" onClick={() => void confirm()} disabled={busy}>{busy ? '正在写入…' : '确认写入'}</button></>}>
+    <Dialog open={application !== null} onClose={onClose} title="确认写入项目" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>先不写入</Button><Button onClick={() => void confirm()} disabled={busy}>{busy ? '正在写入…' : '确认写入'}</Button></>}>
       <p style={{ marginTop: 0 }}>这一步会把已就绪的候选写进本地项目。目标：{application?.expectedTarget ?? '由服务根据项目决定'}。</p>
       {error ? <ErrorBox error={error} /> : null}
     </Dialog>

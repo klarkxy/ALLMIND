@@ -6,15 +6,18 @@ import type { IssueEvent } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
 import { EventLine } from '@/components/EventLine'
 import { QuestionCard } from '@/components/QuestionCard'
+import { Section } from '@/components/Section'
 import {
-  Dot,
   EmptyState,
   ErrorBox,
+  Field,
   IdTag,
   JsonDetails,
   LoadingBlock,
   StatusPill,
 } from '@/components/ui'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 import { issueStatusMeta, runStatusMeta } from '@/lib/status'
 import { formatDateTime, formatDuration } from '@/lib/time'
 
@@ -53,14 +56,14 @@ export function RunDetailPage() {
 
   if (runQuery.loading) {
     return (
-      <div className="page">
+      <div className="mx-auto max-w-[1100px] px-5 py-5">
         <LoadingBlock label="正在加载实例…" />
       </div>
     )
   }
   if (!runQuery.data || !run) {
     return (
-      <div className="page">
+      <div className="mx-auto max-w-[1100px] px-5 py-5">
         <ErrorBox error={runQuery.error ?? new Error('实例不存在')} onRetry={runQuery.refetch} />
       </div>
     )
@@ -72,22 +75,22 @@ export function RunDetailPage() {
   const facts = Object.entries(runQuery.data.facts)
 
   return (
-    <div className="page">
+    <div className="mx-auto max-w-[1100px] px-5 py-5">
       {runQuery.error ? <ErrorBox error={runQuery.error} onRetry={runQuery.refetch} /> : null}
-      <div className="page-head">
-        <div style={{ minWidth: 0 }}>
-          <div className="meta-line" style={{ marginTop: 0, marginBottom: 4 }}>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="mb-1 flex items-center gap-1.5 text-[11.5px] text-tertiary-foreground">
             {issue ? <Link to={`/issues/${encodeURIComponent(issue.id)}`}>任务</Link> : <span>任务</span>}
             <span aria-hidden="true">/</span>
             <span>这次执行</span>
             <IdTag value={run.id} />
           </div>
-          <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <h1 className="flex items-center gap-2.5 text-[20px] font-semibold tracking-[-0.01em] text-foreground">
             {profile ? (
               <>
                 <Avatar presetId={profile.avatarPresetId} size={34} label={profile.name} />
                 {profile.name}
-                <span className="muted" style={{ fontSize: 14, fontWeight: 400 }}>
+                <span className="text-[14px] font-normal text-muted-foreground">
                   · 第 {run.attempt} 次执行
                 </span>
               </>
@@ -95,7 +98,7 @@ export function RunDetailPage() {
               `第 ${run.attempt} 次执行`
             )}
           </h1>
-          <div className="meta-line">
+          <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[12px] text-tertiary-foreground">
             <StatusPill label={meta.label} color={meta.color} strong />
             {issue ? (
               <Link to={`/issues/${encodeURIComponent(issue.id)}`}>{issue.title}</Link>
@@ -105,18 +108,18 @@ export function RunDetailPage() {
             {duration ? <span>已运行 {duration}</span> : null}
           </div>
         </div>
-        <div className="head-actions">
+        <div className="flex shrink-0 items-center gap-2">
           {issue ? (
-            <Link className="btn" to={`/issues/${encodeURIComponent(issue.id)}`}>
-              返回任务
-            </Link>
+            <Button asChild variant="secondary" size="sm">
+              <Link to={`/issues/${encodeURIComponent(issue.id)}`}>返回任务</Link>
+            </Button>
           ) : null}
         </div>
       </div>
 
       {questions.length > 0 ? (
-        <section aria-label="待答复提问" style={{ marginBottom: 16 }}>
-          <div className="notice-box" style={{ marginBottom: 8 }}>
+        <section aria-label="待答复提问" className="mb-4">
+          <div className="notice-box mb-2">
             此实例正在等待输入。
           </div>
           {questions.map((q) => (
@@ -125,10 +128,9 @@ export function RunDetailPage() {
         </section>
       ) : null}
 
-      <div className="cols">
+      <div className="grid gap-3.5 lg:grid-cols-2">
         <div>
-          <section className="panel" aria-label="执行事实">
-            <h2 className="section-title">执行事实</h2>
+          <Section title="执行事实" aria-label="执行事实">
             <dl className="kv">
               <dt>状态</dt>
               <dd>{meta.label}</dd>
@@ -160,13 +162,13 @@ export function RunDetailPage() {
                 {run.sessionId ? (<><dt>会话</dt><dd className="mono">{run.sessionId}</dd></>) : null}
                 {run.baseRef ? (<><dt>基线</dt><dd className="mono">{run.baseRef}</dd></>) : null}
                 <dt>工作目录</dt>
-                <dd className="mono" style={{ overflowWrap: 'anywhere' }}>{run.workspacePath}</dd>
+                <dd className="mono wrap-anywhere">{run.workspacePath}</dd>
               </dl>
             </details>
             {run.executionSnapshot ? (
               <>
                 <hr className="divider" />
-                <h3 className="field-label" style={{ marginBottom: 6 }}>
+                <h3 className="mb-1.5 text-[12px] font-medium text-muted-foreground">
                   执行配置快照
                 </h3>
                 <dl className="kv">
@@ -201,7 +203,7 @@ export function RunDetailPage() {
                   <dt>基线引用</dt>
                   <dd className="mono">{run.inputBinding.baseRef ?? '无'}</dd>
                   <dt>物化摘要</dt>
-                  <dd className="mono" style={{ overflowWrap: 'anywhere' }}>{run.inputBinding.materializedDigest}</dd>
+                  <dd className="mono wrap-anywhere">{run.inputBinding.materializedDigest}</dd>
                   <dt>捕获保证</dt>
                   <dd className="mono">{run.inputBinding.captureGuarantee}</dd>
                   <dt>绑定时间</dt>
@@ -213,16 +215,16 @@ export function RunDetailPage() {
             {facts.length > 0 ? (
               <>
                 <hr className="divider" />
-                <h3 className="field-label" style={{ marginBottom: 6 }}>
+                <h3 className="mb-1.5 text-[12px] font-medium text-muted-foreground">
                   服务观测到的其他事实
                 </h3>
                 <JsonDetails data={runQuery.data.facts} summary="查看观测事实" />
               </>
             ) : null}
-            <p className="muted small" style={{ marginBottom: 0 }}>
+            <p className="muted small mb-0">
               仅展示服务实际观测到的状态与时间；没有真实进度模型时不显示完成百分比或预计剩余时间。
             </p>
-          </section>
+          </Section>
 
           <MessagePanel runId={run.id} active={active} />
         </div>
@@ -237,8 +239,7 @@ export function RunDetailPage() {
           />
 
           {issue ? (
-            <section className="panel" aria-label="所属任务">
-              <h2 className="section-title">所属任务</h2>
+            <Section title="所属任务" aria-label="所属任务">
               <dl className="kv">
                 <dt>标题</dt>
                 <dd>
@@ -247,10 +248,10 @@ export function RunDetailPage() {
                 <dt>状态</dt>
                 <dd>{issueStatusMeta(issue.status).label}</dd>
               </dl>
-              <p className="muted small" style={{ marginBottom: 0 }}>
+              <p className="muted small mb-0">
                 取消执行请回到任务页操作。取消任务会向这次执行发送取消信号。
               </p>
-            </section>
+            </Section>
           ) : null}
         </div>
       </div>
@@ -314,20 +315,20 @@ function RunEventsPanel({
   }, [firstPage.data, extra, live])
 
   return (
-    <section className="panel" aria-label="实例事件">
-      <h2 className="section-title">
-        事件 <span className="count">{events.length}</span>
-        <span className={`pill${connected ? ' pill-strong' : ''}`} role="status">
-          <Dot color={connected ? 'var(--st-ok)' : 'var(--st-off)'} />
-          {connected ? '实时连接中' : '未连接'}
-        </span>
-      </h2>
+    <Section
+      title="事件"
+      count={events.length}
+      aria-label="实例事件"
+      actions={
+        <StatusPill label={connected ? '实时连接中' : '未连接'} color={connected ? 'var(--st-ok)' : 'var(--st-off)'} strong={connected} />
+      }
+    >
       {failed && !connected ? (
-        <div className="notice-box" style={{ marginBottom: 8 }}>
-          实时事件连接中断，正在自动重连；历史事件已从持久记录补齐。也可以
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onReconnect}>
+        <div className="notice-box mb-2 flex items-center gap-2">
+          <span className="flex-1">实时事件连接中断，正在自动重连；历史事件已从持久记录补齐。</span>
+          <Button variant="ghost" size="sm" onClick={onReconnect}>
             立即重连
-          </button>
+          </Button>
         </div>
       ) : null}
       {firstPage.loading ? (
@@ -335,9 +336,9 @@ function RunEventsPanel({
       ) : firstPage.error ? (
         <ErrorBox error={firstPage.error} onRetry={firstPage.refetch} />
       ) : events.length === 0 ? (
-        <p className="muted small">还没有此实例的事件记录。</p>
+        <EmptyState title="还没有此实例的事件记录" />
       ) : (
-        <div className="events">
+        <div>
           {[...events].reverse().map((event) => (
             <EventLine key={event.sequence} event={event} />
           ))}
@@ -345,13 +346,13 @@ function RunEventsPanel({
       )}
       {moreError ? <ErrorBox error={moreError} /> : null}
       {cursor ? (
-        <div style={{ marginTop: 8 }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadMore()} disabled={loadingMore}>
+        <div className="mt-4">
+          <Button variant="ghost" size="sm" onClick={() => void loadMore()} disabled={loadingMore}>
             {loadingMore ? '正在加载…' : '加载更多持久事件'}
-          </button>
+          </Button>
         </div>
       ) : null}
-    </section>
+    </Section>
   )
 }
 
@@ -383,38 +384,33 @@ function MessagePanel({ runId, active }: { runId: string; active: boolean }) {
   }
 
   return (
-    <section className="panel" aria-label="向实例发送消息">
-      <h2 className="section-title">发送消息</h2>
+    <Section title="发送消息" aria-label="向实例发送消息">
       {active ? (
         <form onSubmit={submit}>
-          <div className="field" style={{ marginBottom: 8 }}>
-            <label className="field-label" htmlFor="run-message">
-              补充指令或上下文
-            </label>
-            <textarea
+          <Field label="补充指令或上下文" htmlFor="run-message">
+            <Textarea
               id="run-message"
-              className="textarea"
               disabled={busy}
               rows={3}
               value={text}
               onChange={(e) => setText(e.target.value)}
             />
-          </div>
+          </Field>
           {error ? <ErrorBox error={error} /> : null}
           {report ? (
             <div className="ok-box" role="status">
               {report}
             </div>
           ) : null}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-            <button type="submit" className="btn btn-primary" disabled={!text.trim() || busy}>
+          <div className="mt-4 flex justify-end">
+            <Button type="submit" disabled={!text.trim() || busy}>
               {busy ? '正在发送…' : '发送'}
-            </button>
+            </Button>
           </div>
         </form>
       ) : (
         <EmptyState title="这次执行已经结束" hint="消息只能在执行期间发送。记录和交付留在任务页。" />
       )}
-    </section>
+    </Section>
   )
 }
