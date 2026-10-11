@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { healthApi, projectsApi, sessionApi, tokensApi } from '@/api/client'
+import { healthApi, projectsApi, tokensApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
-import { getCsrfToken, getRequesterRef, setRequesterRef } from '@/api/session'
+import { getRequesterRef, setRequesterRef } from '@/api/session'
 import type { AccessTokenInfo, CreatedToken } from '@/api/types'
 import { PageHeader } from '@/components/PageHeader'
 import { Section } from '@/components/Section'
@@ -61,7 +61,6 @@ export function SettingsPage() {
   const toast = useToast()
   const health = useQuery(() => healthApi.get(), [])
   const [requester, setRequester] = useState(getRequesterRef())
-  const hasCsrf = getCsrfToken() !== null
 
   function saveRequester(e: FormEvent) {
     e.preventDefault()
@@ -73,21 +72,17 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-[760px] px-5 py-5">
-      <PageHeader title="设置" description="浏览器会话、委托来源与服务信息。" />
+      <PageHeader title="设置" description="本机访问、委托来源与服务信息。" />
 
-      <Section title="浏览器会话" aria-label="浏览器会话">
+      <Section title="本机访问" aria-label="本机访问">
         <dl className="kv">
-          <dt>配对状态</dt>
-          <dd>{hasCsrf ? '已连接，可以操作' : '可以查看数据，需要重新配对才能操作'}</dd>
+          <dt>访问方式</dt>
+          <dd>仅限本机（127.0.0.1）直接访问，无需配对</dd>
         </dl>
-        {!hasCsrf ? (
-          <div className="notice-box mt-2">
-            请重新配对此浏览器，恢复创建、保存等操作。
-          </div>
-        ) : null}
+        <p className="muted small" style={{ marginTop: 8 }}>
+          本页面打开的地址即操作入口；外部客户端请使用下方的访问令牌。
+        </p>
       </Section>
-
-      <PairingPanel />
 
       <TokensPanel />
 
@@ -131,51 +126,6 @@ export function SettingsPage() {
         )}
       </Section>
     </div>
-  )
-}
-
-// ---------- 添加另一台浏览器 ----------
-
-function PairingPanel() {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
-  const [code, setCode] = useState<string | null>(null)
-
-  async function generate() {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await sessionApi.issuePairingCode()
-      setCode(result.code)
-    } catch (err) {
-      setError(err)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Section title="添加另一台浏览器" aria-label="添加另一台浏览器">
-      <p className="muted small" style={{ marginTop: 0 }}>
-        生成一次性配对码，在另一台浏览器打开本服务的相同地址，于配对页输入该码完成配对。
-        配对码只能使用一次；生成新码会使之前未使用的配对码失效。
-      </p>
-      {error ? <ErrorBox error={error} /> : null}
-      {code ? (
-        <div className="ok-box" role="status" style={{ marginBottom: 10 }}>
-          <div style={{ marginBottom: 6 }}>请在另一台浏览器的配对页输入此码：</div>
-          <div className="mono" style={{ fontSize: 18, letterSpacing: 2, userSelect: 'all' }}>
-            {code}
-          </div>
-        </div>
-      ) : null}
-      <div className="mt-4">
-        <Button variant="secondary" onClick={() => void generate()} disabled={busy}>
-          {busy ? '正在生成…' : code ? '重新生成配对码' : '生成配对码'}
-        </Button>
-      </div>
-    </Section>
   )
 }
 

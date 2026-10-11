@@ -1,35 +1,10 @@
 /**
- * 浏览器会话状态：配对后服务端设置 HttpOnly Cookie（JS 不可读），
- * CSRF 令牌由配对响应返回，保存在 sessionStorage（随标签页关闭失效）。
- * 会话有效性通过真实请求探测，不假设本地状态等同服务端状态。
+ * 本机访问模型：Lachesis 只接受来自本机（127.0.0.1）且没有
+ * Authorization 头的请求作为本机操作员，浏览器页面无需配对。
+ * 这里只保留「委托来源」标识——创建任务时记下的来源标签。
  */
 
-const CSRF_KEY = 'lachesis.csrf'
 const REQUESTER_KEY = 'lachesis.requesterRef'
-
-export function getCsrfToken(): string | null {
-  try {
-    return sessionStorage.getItem(CSRF_KEY)
-  } catch {
-    return null
-  }
-}
-
-export function setCsrfToken(token: string): void {
-  try {
-    sessionStorage.setItem(CSRF_KEY, token)
-  } catch {
-    /* 隐私模式下存储不可用：仅内存态，写入会在刷新后要求重新配对 */
-  }
-}
-
-export function clearCsrfToken(): void {
-  try {
-    sessionStorage.removeItem(CSRF_KEY)
-  } catch {
-    /* ignore */
-  }
-}
 
 export function getRequesterRef(): string {
   try {
@@ -45,17 +20,4 @@ export function setRequesterRef(value: string): void {
   } catch {
     /* ignore */
   }
-}
-
-/** 会话失效时通知应用层（例如 401/403），由 App 切换到配对页。 */
-type SessionListener = () => void
-const listeners = new Set<SessionListener>()
-
-export function onSessionExpired(listener: SessionListener): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export function notifySessionExpired(): void {
-  for (const listener of listeners) listener()
 }

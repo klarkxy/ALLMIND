@@ -1,8 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { LayoutGroup, MotionConfig, motion } from 'motion/react'
-import { sessionApi } from '@/api/client'
-import { onSessionExpired } from '@/api/session'
+import { ApiError, sessionApi } from '@/api/client'
 import type { DispatchReason } from '@/api/types'
 import { CommandPalette } from '@/components/CommandPalette'
 import { CreateIssueDialog } from '@/components/CreateIssueDialog'
@@ -11,9 +10,9 @@ import { ProjectCatalogProvider } from '@/components/ProjectCatalog'
 import { SchedulerFeed } from '@/components/SchedulerFeed'
 import { useToast } from '@/components/Toast'
 import { EmptyState, LoadingBlock } from '@/components/ui'
+import { Button } from '@/components/ui/button'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useSchedulerSnapshot } from '@/lib/useScheduler'
-import { SetupPage } from '@/pages/SetupPage'
 import { IssuesPage } from '@/pages/IssuesPage'
 import { DispatchPage } from '@/pages/DispatchPage'
 import { RunDetailPage } from '@/pages/RunDetailPage'
@@ -136,25 +135,28 @@ function Shell() {
   )
 }
 
-type SessionState = 'checking' | 'ready' | 'unpaired'
+type SessionState = 'checking' | 'ready' | 'unreachable' | 'denied'
 
 export default function App() {
   const [session, setSession] = useState<SessionState>('checking')
+  const [denial, setDenial] = useState<string>('')
 
-  useEffect(() => {
-    let cancelled = false
+  const probe = () => {
+    setSession('checking')
     sessionApi
       .probe()
-      .then((ok) => {
-        if (!cancelled) setSession(ok ? 'ready' : 'unpaired')
+      .then(() => setSession('ready'))
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 0) {
+          setSession('unreachable')
+        } else {
+          setDenial(error instanceof ApiError ? error.message : '无法访问本机 Lachesis 服务。')
+          setSession('denied')
+        }
       })
-      .catch(() => {
-        if (!cancelled) setSession('unpaired')
-      })
-    return onSessionExpired(() => {
-      if (!cancelled) setSession('unpaired')
-    })
-  }, [])
+  }
+
+  useEffect(probe, [])
 
   if (session === 'checking') {
     return (
@@ -164,7 +166,37 @@ export default function App() {
     )
   }
 
-  if (session === 'unpaired') return <SetupPage onPaired={() => setSession('ready')} />
+  if (session === 'unreachable') {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <EmptyState
+          title="无法连接 Lachesis 服务"
+          hint="请确认服务已在本机启动后重试。"
+          action={
+            <Button variant="secondary" onClick={probe}>
+              重试
+            </Button>
+          }
+        />
+      </div>
+    )
+  }
+
+  if (session === 'denied') {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <EmptyState
+          title="本机访问被拒绝"
+          hint={`${denial} 请通过本机回环地址（http://127.0.0.1 或 http://localhost）打开本页面。`}
+          action={
+            <Button variant="secondary" onClick={probe}>
+              重试
+            </Button>
+          }
+        />
+      </div>
+    )
+  }
 
   return (
     <MotionConfig reducedMotion="user">

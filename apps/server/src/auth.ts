@@ -10,12 +10,6 @@ export interface Actor {
   permissions: string[] | null
 }
 
-interface Session {
-  hash: string
-  csrf: string
-  expiresAt: number
-}
-
 interface Token {
   hash: string
   id: string
@@ -25,9 +19,14 @@ interface Token {
 }
 
 interface AuthData {
+  version: 2
+  tokens: Token[]
+}
+
+interface AuthDataV1 {
   version: 1
   setupHash: string | null
-  sessions: Session[]
+  sessions: unknown[]
   tokens: Token[]
 }
 
@@ -41,6 +40,60 @@ function equal(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
+function loopbackHostname(host: string | undefined): boolean {
+  if (!host) return false
+  let name = host
+  if (name.startsWith('[')) {
+    const end = name.indexOf(']')
+    if (end === -1) return false
+    name = name.slice(1, end)
+    if (name.startsWith(':')) return false
+  } else {
+    const colon = name.indexOf(':')
+    if (colon !== -1) name = name.slice(0, colon)
+  }
+  return name === '127.0.0.1' || name === 'localhost' || name === '::1'
+}
+
+function loopbackAddress(address: string | undefined): boolean {
+  if (!address) return false
+  const normalized = address.startsWith('::ffff:') ? address.slice('::ffff:'.length) : address
+  return normalized === '::1' || normalized.startsWith('127.')
+}
+
+const LOCAL_OPERATOR: Actor = {
+  kind: 'browser',
+  id: 'local-operator',
+  projectIds: null,
+  permissions: null,
+}
+
+/**
+ * The local operator: a request with no `Authorization` header that demonstrably
+ * comes from this machine. DNS-rebinding is countered by requiring a loopback
+ * Host name; cross-origin writes and cross-site reads are rejected via Origin /
+ * Sec-Fetch-Site. Browser hardening only — never grant this to Bearer clients.
+ */
+export function localOperator(req: IncomingMessage): Actor {
+  if (!loopbackHostname(req.headers.host)) {
+    throw new AuthError('invalid_host', 403, 'Lachesis only answers requests addressed to this machine')
+  }
+  if (!loopbackAddress(req.socket?.remoteAddress)) {
+    throw new AuthError('invalid_host', 403, 'Lachesis only accepts connections from this machine')
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    if (req.headers.origin !== `http://${req.headers.host}`) {
+      throw new AuthError('invalid_origin', 403, 'Browser origin does not match this service')
+    }
+  } else {
+    const site = req.headers['sec-fetch-site']
+    if (site === 'cross-site' || site === 'same-site') {
+      throw new AuthError('invalid_origin', 403, 'This request did not come from the Lachesis page on this machine')
+    }
+  }
+  return LOCAL_OPERATOR
+}
+
 export class AuthError extends Error {
   constructor(public readonly code: string, public readonly status: number, message: string) {
     super(message)
@@ -50,20 +103,24 @@ export class AuthError extends Error {
 export class AuthStore {
   private readonly path: string
   private readonly data: AuthData
-  readonly initialSetupCode: string | null
 
   constructor(dataRoot: string) {
     mkdirSync(dataRoot, { recursive: true })
     this.path = join(dataRoot, 'auth.json')
     if (existsSync(this.path)) {
-      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as AuthData
-      if (parsed.version !== 1) throw new Error('Unsupported Lachesis auth data version')
-      this.data = parsed
-      this.initialSetupCode = null
+      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as AuthData | AuthDataV1
+      if (parsed.version === 2) {
+        this.data = parsed
+      } else if (parsed.version === 1) {
+        // Migrate: scoped tokens carry over, browser sessions and the setup
+        // code are gone with the pairing model itself.
+        this.data = { version: 2, tokens: Array.isArray(parsed.tokens) ? parsed.tokens : [] }
+        this.save()
+      } else {
+        throw new Error('Unsupported Lachesis auth data version')
+      }
     } else {
-      const code = randomBytes(8).toString('hex')
-      this.data = { version: 1, setupHash: sha(code), sessions: [], tokens: [] }
-      this.initialSetupCode = code
+      this.data = { version: 2, tokens: [] }
       this.save()
     }
   }
@@ -74,63 +131,23 @@ export class AuthStore {
     renameSync(temporary, this.path)
   }
 
-  pair(code: string): { cookie: string; csrf: string } {
-    if (this.data.setupHash === null || !equal(this.data.setupHash, sha(code))) {
-      throw new AuthError('invalid_setup_code', 401, 'The setup code is invalid or has been used')
-    }
-    const secret = randomBytes(32).toString('base64url')
-    const csrf = randomBytes(24).toString('base64url')
-    this.data.sessions.push({ hash: sha(secret), csrf, expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000 })
-    this.data.setupHash = null
-    this.save()
-    return { cookie: `lachesis_session=${secret}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`, csrf }
-  }
-
-  issuePairingCode(): string {
-    const code = randomBytes(8).toString('hex')
-    this.data.setupHash = sha(code)
-    this.save()
-    return code
-  }
-
-  session(req: IncomingMessage): { actor: Actor; csrf: string } | null {
-    const cookie = (req.headers.cookie ?? '').split(';').map((part) => part.trim())
-      .find((part) => part.startsWith('lachesis_session='))
-    if (!cookie) return null
-    const secret = cookie.slice('lachesis_session='.length)
-    const hash = sha(secret)
-    const record = this.data.sessions.find((session) => equal(session.hash, hash) && session.expiresAt > Date.now())
-    if (!record) return null
-    return { actor: { kind: 'browser', id: 'local-operator', projectIds: null, permissions: null }, csrf: record.csrf }
-  }
-
   authenticate(req: IncomingMessage, permission: string, projectId?: string): Actor {
-    const browser = this.session(req)
-    if (browser) {
-      if (!['GET', 'HEAD'].includes(req.method ?? 'GET')) {
-        const expectedOrigin = `http://${req.headers.host}`
-        if (req.headers.origin !== expectedOrigin) {
-          throw new AuthError('invalid_origin', 403, 'Browser origin does not match this service')
-        }
-        if (req.headers['x-csrf-token'] !== browser.csrf) {
-          throw new AuthError('invalid_csrf', 403, 'The browser session needs a fresh CSRF token')
-        }
+    if (req.headers.authorization !== undefined) {
+      const actor = this.authenticateToken(req)
+      if (actor.permissions === null || (!actor.permissions.includes(permission) && !actor.permissions.includes('*'))) {
+        throw new AuthError('permission_denied', 403, 'This token cannot perform the requested action')
       }
-      return browser.actor
+      if (projectId && actor.projectIds !== null && !actor.projectIds.includes(projectId)) {
+        throw new AuthError('project_denied', 403, 'This token cannot access the project')
+      }
+      return actor
     }
-    const actor = this.authenticateToken(req)
-    if (actor.permissions === null || (!actor.permissions.includes(permission) && !actor.permissions.includes('*'))) {
-      throw new AuthError('permission_denied', 403, 'This token cannot perform the requested action')
-    }
-    if (projectId && actor.projectIds !== null && !actor.projectIds.includes(projectId)) {
-      throw new AuthError('project_denied', 403, 'This token cannot access the project')
-    }
-    return actor
+    return localOperator(req)
   }
 
   authenticateToken(req: IncomingMessage): Actor {
     const header = req.headers.authorization
-    if (!header?.startsWith('Bearer ')) throw new AuthError('authentication_required', 401, 'Sign in to Lachesis')
+    if (!header?.startsWith('Bearer ')) throw new AuthError('authentication_required', 401, 'Provide a bearer token')
     const hash = sha(header.slice(7))
     const token = this.data.tokens.find((item) => equal(item.hash, hash))
     if (!token) throw new AuthError('invalid_token', 401, 'The access token is invalid')

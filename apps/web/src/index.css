@@ -247,27 +247,6 @@
   .status-dot-running { animation: none; }
 }
 
-/* ------- 配对页 ------- */
-.setup-wrap {
-  min-height: 100vh; display: flex; align-items: center; justify-content: center;
-  padding: 24px; position: relative; overflow: hidden; background: var(--background);
-}
-.setup-wrap::before {
-  content: ''; position: absolute; inset: -20%; pointer-events: none;
-  background:
-    radial-gradient(620px 420px at 22% 28%, rgb(79 70 229 / 11%), transparent 62%),
-    radial-gradient(520px 380px at 78% 72%, rgb(123 140 224 / 8%), transparent 62%);
-  animation: setup-drift 18s ease-in-out infinite alternate;
-}
-@keyframes setup-drift {
-  from { transform: translate3d(0, 0, 0) scale(1); }
-  to { transform: translate3d(3%, -3%, 0) scale(1.06); }
-}
-.setup-panel { width: 420px; max-width: 100%; position: relative; }
-.setup-brand { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
-.brand-name { font-weight: 600; letter-spacing: -0.01em; }
-@media (prefers-reduced-motion: reduce) { .setup-wrap::before { animation: none; } }
-
 /* ------- 滚动条 ------- */
 * { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 12%) transparent; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }

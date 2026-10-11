@@ -5,7 +5,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
 import { closeDataRoot } from '@lachesis/plugin-domain'
-import { AuthError, AuthStore } from './auth.js'
+import { AuthError, AuthStore, localOperator } from './auth.js'
 import { LachesisApplication } from './application.js'
 import { handleHttpApi } from './http.js'
 
@@ -90,8 +90,7 @@ function serveWeb(staticRoot: string, req: IncomingMessage, res: ServerResponse)
 }
 
 /**
- * The browser-facing half of the service: session pairing, the JSON API and the
- * SPA fallback.
+ * The browser-facing half of the service: the JSON API and the SPA fallback.
  *
  * It composes no storage and no harness. `@lachesis/base` supplies the data-root
  * claim, the domain service, the workspace, the harness and the scheduler, and
@@ -134,10 +133,6 @@ export default class LachesisServer extends Service {
     }
     try {
     const auth = new AuthStore(lease.dataRoot)
-    // Only hashes are persisted, so an earlier code cannot be printed again.
-    // Rotate the pending code on restart without invalidating existing sessions.
-    const pairingCode = auth.initialSetupCode ?? auth.issuePairingCode()
-    process.stderr.write(`Lachesis one-time browser pairing code: ${pairingCode}\n`)
     const health = this.ctx.webServer.register({
       kind: 'exact',
       path: '/api/v1/health',
@@ -153,25 +148,8 @@ export default class LachesisServer extends Service {
         try {
           const path = new URL(req.url ?? '/', 'http://localhost').pathname
           if (path === '/api/v1/session' && req.method === 'GET') {
-            const session = auth.session(req)
-            if (!session) throw new AuthError('authentication_required', 401, 'Pair this browser with Lachesis')
-            sendJson(res, 200, { data: { actor: session.actor, csrfToken: session.csrf } })
-            return
-          }
-          if (path === '/api/v1/session' && req.method === 'POST') {
-            if (req.headers.origin !== `http://${req.headers.host}`) {
-              throw new AuthError('invalid_origin', 403, 'Browser origin does not match this service')
-            }
-            const input = await readJson(req) as { code?: unknown }
-            if (typeof input.code !== 'string') throw new AuthError('invalid_input', 400, 'Enter the setup code')
-            const session = auth.pair(input.code)
-            sendJson(res, 200, { data: { csrfToken: session.csrf } }, { 'Set-Cookie': session.cookie })
-            return
-          }
-          if (path === '/api/v1/session/pairing-code' && req.method === 'POST') {
-            const actor = auth.authenticate(req, 'session.pair')
-            if (actor.kind !== 'browser') throw new AuthError('permission_denied', 403, 'Only the local operator can pair browsers')
-            sendJson(res, 200, { data: { code: auth.issuePairingCode() } })
+            const actor = localOperator(req)
+            sendJson(res, 200, { data: { actor } })
             return
           }
           if (path === '/api/v1/tokens' && req.method === 'GET') {

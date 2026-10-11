@@ -1,11 +1,10 @@
 /**
  * 统一 typed HTTP client。
  * - 所有响应为 { data } / { error }（docs/api-contract.md）。
- * - 浏览器同源 Cookie 会话 + CSRF 头；写操作带 Idempotency-Key（按契约要求的操作）。
+ * - 本机访问：无凭据的同源请求即本机操作员；写操作带 Idempotency-Key（按契约要求的操作）。
  * - 列表响应兼容数组与 { items, nextCursor } 两种形状（契约两处表述不一致，见交付报告）。
  */
 import type { Page } from './types'
-import { getCsrfToken, notifySessionExpired, setCsrfToken } from './session'
 
 export class ApiError extends Error {
   readonly code: string
@@ -31,15 +30,12 @@ export function isAuthError(error: unknown): error is ApiError {
 }
 
 const API_PREFIX = '/api/v1'
-const CSRF_HEADER = 'x-csrf-token'
 
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
   query?: Record<string, string | number | null | undefined>
   idempotencyKey?: string
-  /** 内部使用：会话失效递归保护。 */
-  _retried?: boolean
 }
 
 function buildUrl(path: string, query?: RequestOptions['query']): string {
@@ -57,10 +53,6 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   const { method = 'GET', body, query, idempotencyKey } = options
   const headers: Record<string, string> = { accept: 'application/json' }
   if (body !== undefined) headers['content-type'] = 'application/json'
-  if (method !== 'GET') {
-    const csrf = getCsrfToken()
-    if (csrf) headers[CSRF_HEADER] = csrf
-  }
   if (idempotencyKey) headers['idempotency-key'] = idempotencyKey
 
   let response: Response
@@ -90,9 +82,6 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     const code = err?.error?.code ?? `http_${response.status}`
     const message = err?.error?.message ?? `请求失败（HTTP ${response.status}）。`
     const details = err?.error?.details
-    if ((response.status === 401 || response.status === 403) && !options._retried) {
-      notifySessionExpired()
-    }
     throw new ApiError(response.status, code, message, details)
   }
 
@@ -144,7 +133,6 @@ import type {
   IssueDetail,
   IssueEvent,
   AccessTokenInfo,
-  PairResult,
   PendingQuestion,
   PendingQuestionItem,
   Profile,
@@ -175,27 +163,9 @@ export const healthApi = {
 }
 
 export const sessionApi = {
-  /** 探测 Cookie 并恢复当前浏览器标签页的 CSRF 令牌。 */
-  async probe(): Promise<boolean> {
-    try {
-      const session = await api<{ csrfToken: string }>('/session')
-      setCsrfToken(session.csrfToken)
-      return true
-    } catch (error) {
-      if (isAuthError(error)) return false
-      throw error
-    }
-  },
-  /**
-   * 初次配对：一次性设置码换取 Cookie + CSRF 令牌。
-   * 一次性设置码换取 Cookie 和 CSRF 令牌。
-   */
-  pair(code: string): Promise<PairResult> {
-    return api<PairResult>('/session', { method: 'POST', body: { code } })
-  },
-  /** 为另一台浏览器生成一次性配对码；仅本机操作员（浏览器会话）可用。 */
-  issuePairingCode(): Promise<{ code: string }> {
-    return api<{ code: string }>('/session/pairing-code', { method: 'POST' })
+  /** 探测本机访问是否可用：成功即本机操作员，无需配对。 */
+  async probe(): Promise<{ actor: { kind: string; id: string } }> {
+    return api<{ actor: { kind: string; id: string } }>('/session')
   },
 }
 

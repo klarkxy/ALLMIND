@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
-import { createServer } from 'node:http'
+import { createServer, get as httpGet } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -57,16 +57,30 @@ test('scoped bearer tokens use the HTTP API without a model request', async () =
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('HTTP test server has no port')
-    const call = async (path: string, token?: string) => {
+    const call = async (path: string, token?: string, extra?: Record<string, string>) => {
       const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
-        headers: token ? { authorization: `Bearer ${token}` } : {},
+        headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...extra },
       })
       return { status: response.status, body: await response.json() as { data?: { items?: Array<{ id: string }> }; error?: { code: string } } }
     }
 
-    const anonymous = await call('/api/v1/projects')
-    assert.equal(anonymous.status, 401)
-    assert.equal(anonymous.body.error?.code, 'authentication_required')
+    // Requests without a bearer token on loopback are the local operator.
+    const local = await call('/api/v1/projects')
+    assert.equal(local.status, 200)
+    assert.deepEqual(local.body.data?.items?.map((item) => item.id), [project.id])
+
+    // A rebindable Host is rejected even over a loopback socket (fetch cannot
+    // forge Host, so use a raw request here).
+    const rebound = await new Promise<{ status: number; body: { error?: { code: string } } }>((resolve, reject) => {
+      const req = httpGet({ host: '127.0.0.1', port: address.port, path: '/api/v1/projects', headers: { host: 'evil.test' } }, (res) => {
+        let text = ''
+        res.on('data', (chunk) => { text += chunk })
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(text) }))
+      })
+      req.on('error', reject)
+    })
+    assert.equal(rebound.status, 403)
+    assert.equal(rebound.body.error?.code, 'invalid_host')
 
     const allowed = auth.createToken([project.id], ['project.read', 'events.read'])
     const listed = await call('/api/v1/projects', allowed.token)

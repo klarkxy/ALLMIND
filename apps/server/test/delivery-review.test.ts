@@ -45,7 +45,8 @@ test('delivery review enforces permission and project scope before reading froze
     const address = server.address() as { port: number }
     const url = `http://127.0.0.1:${address.port}/api/v1/deliveries/${detail.deliveries[0]!.id}/review?path=result.txt`
     const get = (token?: string) => fetch(url, { headers: token ? { authorization: `Bearer ${token}` } : {} })
-    assert.equal((await get()).status, 401)
+    // A no-token loopback request is the local operator.
+    assert.equal((await get()).status, 200)
     assert.equal((await get(auth.createToken([project.id], ['issue.read']).token)).status, 403)
     assert.equal((await get(auth.createToken(['other-project'], ['delivery.read']).token)).status, 403)
     const allowed = auth.createToken([project.id], ['delivery.read'])

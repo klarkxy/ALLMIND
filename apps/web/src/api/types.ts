@@ -128,11 +128,6 @@ export interface HealthInfo {
   runtimeVersion: string | null
 }
 
-/** 配对成功的返回。端点本身契约未列出（见交付报告 API 缺口）。 */
-export interface PairResult {
-  csrfToken: string
-}
-
 /** GET /tokens 的令牌记录：仅元数据，服务端永不再次返回密钥本体。 */
 export interface AccessTokenInfo {
   id: Id

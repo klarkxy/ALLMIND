@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "The Lachesis browser service: session pairing, the JSON API, and the SPA fallback over the plugin-provided operations",
+  "description": "The Lachesis browser service: the JSON API and the SPA fallback over the plugin-provided operations",
   "exports": {
     ".": {
       "types": "./dist/plugin.d.ts",

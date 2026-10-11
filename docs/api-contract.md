@@ -15,8 +15,7 @@ operator actions. Query results are `{ data: { items, nextCursor } }`.
 | Method and path | Input or result |
 | --- | --- |
 | `GET /health` | readiness and pinned runtime version |
-| `GET /session` / `POST /session` | current browser session with CSRF token / pair with `{ code }` |
-| `POST /session/pairing-code` | authenticated local operator issues another one-time browser code |
+| `GET /session` | probes local-operator access; `{ data: { actor } }` |
 | `GET /tokens` / `POST /tokens` / `DELETE /tokens/:id` | list, issue once, or revoke project-scoped bearer tokens |
 | `GET /projects` / `POST /projects` | paged `Project` list / `CreateProjectInput` |
 | `GET /scheduler?projectId=` | `SchedulerSnapshot`: global/profile/provider occupancy, limits and per-Issue waiting reasons; scoped tokens must select an allowed project |
@@ -79,20 +78,24 @@ Model text streamed as ACP updates is represented in durable events by update
 metadata without raw text, because a credential can be split across chunks.
 The finished assistant reply is redacted before becoming Delivery text.
 
-## Browser session and external clients
+## Local operator and external clients
 
-The operator pairs the first browser session with a one-time local setup code.
-The server returns an HttpOnly, SameSite=Strict cookie and a CSRF token. Writes
-from the browser require a matching origin and CSRF header. External agents call
-the same `/api/v1` routes with `Authorization: Bearer TOKEN`. `TOKEN` stands for
-the secret shown once in Settings. Worker processes never receive it. API
-credentials and setup codes are not emitted in events or logs.
+The service is local-only. Any request without an `Authorization` header is the
+local operator when it comes from this machine: the `Host` hostname must be
+loopback (`127.0.0.1`, `localhost`, `[::1]`), the peer address must be loopback,
+non-GET/HEAD requests must send `Origin` equal to `http://HOST`, and GET/HEAD
+requests must not carry a `cross-site` or `same-site` `Sec-Fetch-Site`. These
+checks defeat DNS rebinding and cross-origin browser writes. External agents
+call the same `/api/v1` routes with `Authorization: Bearer TOKEN`; a bearer
+request is never treated as the local operator. `TOKEN` stands for the secret
+shown once in Settings. Worker processes never receive it. API credentials are
+not emitted in events or logs.
 
 The token is limited to the projects and permission names chosen when it was
 created. A missing or revoked token is rejected. A project or permission outside
 that grant is rejected. Project creation, Profile creation and edits, model
-capability probes, global scheduler capacity, token management, browser pairing,
-and service shutdown stay with the local browser operator.
+capability probes, global scheduler capacity, token management, and service
+shutdown stay with the local operator.
 
 Issue creation, evaluation, integration, and apply require `Idempotency-Key`.
 Repeat a key only with the same actor, project, operation, and body. Requests
