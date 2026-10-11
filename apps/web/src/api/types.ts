@@ -134,7 +134,7 @@ export interface PairResult {
 }
 
 /** GET /tokens 的令牌记录：仅元数据，服务端永不再次返回密钥本体。 */
-export interface McpTokenInfo {
+export interface AccessTokenInfo {
   id: Id
   projectIds: Id[]
   permissions: string[]

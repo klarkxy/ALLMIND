@@ -5,7 +5,6 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
 import { closeDataRoot } from '@lachesis/plugin-domain'
-import type {} from '@lachesis/plugin-mcp/plugin'
 import { AuthError, AuthStore } from './auth.js'
 import { LachesisApplication } from './application.js'
 import { handleHttpApi } from './http.js'
@@ -96,9 +95,8 @@ function serveWeb(staticRoot: string, req: IncomingMessage, res: ServerResponse)
  *
  * It composes no storage and no harness. `@lachesis/base` supplies the data-root
  * claim, the domain service, the workspace, the harness and the scheduler, and
- * this plugin only registers HTTP routes over the operations they expose. The
- * MCP endpoint is a sibling plugin reading the same `lachesis.operations`
- * service, so both encodings share one authorization path.
+ * this plugin only registers HTTP routes over the operations they expose.
+ * External agents use those same routes with a project-scoped bearer token.
  */
 export default class LachesisServer extends Service {
   static inject = ['webServer', 'lachesis.domain', 'lachesis.scheduler', 'lachesis.dataRoot']
@@ -226,12 +224,6 @@ export default class LachesisServer extends Service {
     routes.push(api)
     const fallback = this.ctx.webServer.registerFallback((req, res) => serveWeb(this.config.staticRoot, req, res))
     routes.push(fallback)
-    // Published last: the MCP plugin mounts its route once this service exists,
-    // so the fallback must already be the seat that answers everything else.
-    this.ctx.provide('lachesis.operations', {
-      authenticateToken: (req) => auth.authenticateToken(req),
-      invoke: (operation, input, context) => app.invoke(operation, input, context),
-    })
     app.start()
     this.ctx.effect(() => cleanup, 'lachesisServer.routes')
     } catch (error) {

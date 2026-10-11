@@ -22,7 +22,6 @@
   "dependencies": {
     "@deepseek-ai/cordis": "~4.0.4",
     "@lachesis/plugin-domain": "workspace:*",
-    "@lachesis/plugin-mcp": "workspace:*",
     "@lachesis/plugin-runtime-dsh": "workspace:*",
     "@lachesis/plugin-scheduler": "workspace:*",
     "@lachesis/plugin-workspace": "workspace:*",

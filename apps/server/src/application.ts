@@ -7,8 +7,6 @@ import type {
   CreateProjectInput,
   Id,
   Issue,
-  IssueEvent,
-  Page,
   SchedulerSettings,
   UpdateIssuePlanInput,
   StoragePolicy,
@@ -79,9 +77,9 @@ export class LachesisApplication implements OperationInvoker {
 
   /**
    * Compose the plugin stack privately and open the application on it. This is
-   * the path embedders take — the tests, the MCP stdio bridge, the data-root
-   * lease contender — and it builds the same services the HTTP service consumes
-   * from the launch profile, so both paths exercise one wiring.
+   * the path embedders take — the tests and the data-root lease contender — and
+   * it builds the same services the HTTP service consumes from the launch
+   * profile, so both paths exercise one wiring.
    */
   static async open(dataRoot: string, runtime?: DshAcpExecutor): Promise<LachesisApplication> {
     const ctx = new Context()
@@ -220,7 +218,7 @@ export class LachesisApplication implements OperationInvoker {
       'run.get': 'run.read', 'run.events': 'run.read', 'run.message': 'run.message',
       'question.answer': 'question.answer', 'application.prepare': 'application.prepare',
       'application.get': 'application.read', 'application.apply': 'application.apply',
-      'events.list': 'events.read', 'events.wait': 'events.read',
+      'events.list': 'events.read',
       'scheduler.get': 'scheduler.read', 'scheduler.update': 'scheduler.write',
       'project.dispatch': 'project.read', 'project.pause': 'project.control', 'project.readiness': 'project.control',
       'issue.plan': 'issue.create', 'issue.checkpoints': 'issue.read', 'issue.resume': 'issue.retry',
@@ -619,15 +617,6 @@ export class LachesisApplication implements OperationInvoker {
           throw new ApplicationError('project_required', 400, 'Specify a project for event access')
         }
         return this.domain.listEvents({ ...(projectId ? { projectId } : {}), after: typeof input.after === 'string' ? input.after : null })
-      }
-      case 'events.wait': {
-        const maxWaitMs = Math.min(Math.max(typeof input.timeoutMs === 'number' ? input.timeoutMs : 15_000, 0), 30_000)
-        const deadline = Date.now() + maxWaitMs
-        do {
-          const page = await this.invoke('events.list', input, context) as Page<IssueEvent>
-          if (page.items.length > 0 || Date.now() >= deadline) return page
-          await new Promise((resolve) => setTimeout(resolve, 250))
-        } while (true)
       }
       default: throw new ApplicationError('unknown_operation', 404, `Unknown operation: ${operation}`)
     }

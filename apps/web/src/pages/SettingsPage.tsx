@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { healthApi, projectsApi, sessionApi, tokensApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
 import { getCsrfToken, getRequesterRef, setRequesterRef } from '@/api/session'
-import type { CreatedToken, McpTokenInfo } from '@/api/types'
+import type { AccessTokenInfo, CreatedToken } from '@/api/types'
 import { useToast } from '@/components/Toast'
 import { ErrorBox, Field, IdTag, LoadingBlock } from '@/components/ui'
 import { formatDateTime } from '@/lib/time'
@@ -159,7 +159,7 @@ function PairingPanel() {
   )
 }
 
-// ---------- MCP 访问令牌 ----------
+// ---------- HTTP 访问令牌 ----------
 
 function toggleIn(set: Set<string>, value: string): Set<string> {
   const next = new Set(set)
@@ -220,7 +220,7 @@ function TokensPanel() {
     }
   }
 
-  async function revoke(token: McpTokenInfo) {
+  async function revoke(token: AccessTokenInfo) {
     if (revokingId) return
     if (!window.confirm(`确认吊销令牌 ${token.id}？使用该令牌的客户端会立即失去访问权限。`)) return
     setRevokingId(token.id)
@@ -237,12 +237,13 @@ function TokensPanel() {
   }
 
   return (
-    <section className="panel" aria-label="MCP 访问令牌">
+    <section className="panel" aria-label="HTTP 访问令牌">
       <h2 className="section-title">
         访问令牌 <span className="count">{tokens.data?.items.length ?? 0}</span>
       </h2>
       <p className="muted small" style={{ marginTop: 0 }}>
-        让外部工具访问指定项目。选择它可以访问的项目，以及可以执行的操作。
+        让外部客户端通过本机 HTTP `/api/v1` 访问指定项目。请求使用
+        `Authorization: Bearer`，并受所选项目和操作权限约束。
         仅本机浏览器会话可以管理令牌；密钥只在创建时显示一次，服务端不保存明文。
       </p>
 

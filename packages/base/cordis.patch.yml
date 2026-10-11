@@ -6,7 +6,7 @@
 #
 # Row order carries no load semantics — activation is service-availability
 # driven, so `lachesis.scheduler` waits for the domain, workspace and harness
-# rows and `lachesis.mcp` waits for the HTTP service.
+# rows.
 
 - insert:
     # The data-root claim and the SQLite domain service behind it. The claim is
@@ -44,10 +44,4 @@
     # launcher replaces `staticRoot` and `launchId` per run.
     - id: lachesis-server
       name: '@lachesis/server'
-      config: {}
-
-    # The Model Context Protocol endpoint, a second encoding of the same
-    # operations the browser UI calls.
-    - id: lachesis-mcp
-      name: '@lachesis/plugin-mcp'
       config: {}

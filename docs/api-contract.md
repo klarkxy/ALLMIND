@@ -1,6 +1,7 @@
-# Lachesis v1 HTTP and MCP contract
+# Lachesis v1 HTTP contract
 
-This document fixes the shared wire surface for the server and web client. All
+This document fixes the HTTP wire surface for the server, the web client, and
+external agents. All
 HTTP responses use `{ "data": value }` on success and
 `{ "error": { "code": string, "message": string, "details"?: unknown } }`
 on failure. The public types live in `@lachesis/contracts`. Timestamps are ISO
@@ -82,23 +83,31 @@ The finished assistant reply is redacted before becoming Delivery text.
 
 The operator pairs the first browser session with a one-time local setup code.
 The server returns an HttpOnly, SameSite=Strict cookie and a CSRF token. Writes
-from the browser require a matching origin and CSRF header. External HTTP and
-MCP clients use revocable project-scoped bearer tokens; worker processes never
-receive them. API credentials and setup codes are not emitted in events or logs.
+from the browser require a matching origin and CSRF header. External agents call
+the same `/api/v1` routes with `Authorization: Bearer TOKEN`. `TOKEN` stands for
+the secret shown once in Settings. Worker processes never receive it. API
+credentials and setup codes are not emitted in events or logs.
 
-## MCP
+The token is limited to the projects and permission names chosen when it was
+created. A missing or revoked token is rejected. A project or permission outside
+that grant is rejected. Project creation, Profile creation and edits, model
+capability probes, global scheduler capacity, token management, browser pairing,
+and service shutdown stay with the local browser operator.
 
-MCP is a second adapter over the same application service and permission
-checks. Its tools map to `project.list`, `profile.list/get`, `issue.create/get/list`,
-`issue.comment/cancel/accept/rework/evaluate`, `run.get/events`,
-`question.answer`, and `application.prepare/get/apply`. Long execution is never
-held inside an `issue.create` call. `events.wait` has a timeout and cursor and
-always reads the durable event store. A stdio connector forwards to the local
-authenticated MCP endpoint without owning another business state machine.
+Issue creation, evaluation, integration, and apply require `Idempotency-Key`.
+Repeat a key only with the same actor, project, operation, and body. Requests
+that send `expectedIssueVersion`, `expectedVersion`, or `expectedTarget` fail
+when the stored value has moved.
 
-Additional MCP tools expose `scheduler.get`, `project.dispatch/pause/readiness`,
-`issue.plan/checkpoints/resume/retry`, `run.checkpoint` and
-`application.verification`. Global capacity changes remain browser-operator only.
-Project dispatch changes require `project.control`, scheduler reads require
-`scheduler.read`, plan edits reuse `issue.create`, checkpoint continuation reuses
-`issue.retry`, and checkpoint capture reuses `issue.rework` permissions.
+Durable events stay on `GET /events` and `GET /events/stream`. Pass `projectId`
+and the previous sequence as `after`. The stream uses those same event IDs.
+Disconnecting does not cancel a Run. A token that reads events needs
+`events.read` and access to that project.
+
+```http
+GET /api/v1/issues?projectId=PROJECT_ID HTTP/1.1
+Host: 127.0.0.1:47831
+Authorization: Bearer TOKEN
+```
+
+`PROJECT_ID` must be one of the token's projects. This example needs `issue.read`.

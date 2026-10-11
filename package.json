@@ -13,8 +13,7 @@
     "test": "pnpm -r --if-present test",
     "dev": "node scripts/start.mjs",
     "start": "node scripts/start.mjs",
-    "pairing-code": "node scripts/pairing-code.mjs",
-    "mcp:stdio": "node scripts/mcp-stdio.mjs"
+    "pairing-code": "node scripts/pairing-code.mjs"
   },
   "dependencies": {
     "@deepseek-ai/dsh": "0.1.7-alpha.2",

@@ -104,13 +104,6 @@ try {
   if (health?.product !== 'Lachesis' || health?.launchId !== launchId) {
     throw new Error('Lachesis service failed to activate')
   }
-  // The MCP endpoint is a separate fiber that mounts once the HTTP service
-  // exists. Until it claims /mcp the SPA fallback answers it with index.html,
-  // so an HTML answer here means the composition is not fully up yet.
-  const mcp = await fetch(`http://127.0.0.1:${port}/mcp`, { signal: AbortSignal.timeout(3_000) })
-  if (mcp.headers.get('content-type')?.includes('text/html')) {
-    throw new Error('Lachesis MCP endpoint failed to activate')
-  }
   process.stdout.write(`Lachesis is ready: http://127.0.0.1:${port}/\nPress Ctrl+C to stop the service.\n`)
   process.once('exit', () => {
     try { rmSync(target, { recursive: true, force: true }) } catch { /* OS temp cleanup is best effort. */ }

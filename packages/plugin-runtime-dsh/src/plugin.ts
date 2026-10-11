@@ -22,9 +22,9 @@ declare module '@deepseek-ai/cordis' {
 /**
  * Exposes the dsh ACP harness.
  *
- * The executor is built on first use so an embedder — the server, the tests,
- * the MCP stdio bridge — can substitute a controlled executor before the
- * scheduler starts a Run. `version` is recorded, not resolved: the adapter
+ * The executor is built on first use so an embedder — the server or the tests —
+ * can substitute a controlled executor before the scheduler starts a Run.
+ * `version` is recorded, not resolved: the adapter
  * spawns the dsh CLI from the launch environment, and Phase 1 ships exactly
  * one supported harness. Draining live Runs stays with the scheduler, which
  * knows which ranges it must confirm exited.

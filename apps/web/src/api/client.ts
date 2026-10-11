@@ -143,7 +143,7 @@ import type {
   IssueComment,
   IssueDetail,
   IssueEvent,
-  McpTokenInfo,
+  AccessTokenInfo,
   PairResult,
   PendingQuestion,
   PendingQuestionItem,
@@ -200,12 +200,12 @@ export const sessionApi = {
 }
 
 /**
- * MCP / 外部客户端的 Bearer 令牌（项目与权限双范围）。
+ * 外部客户端的 Bearer 令牌（项目与权限双范围），用于 HTTP `/api/v1`。
  * 管理端点仅本机浏览器会话可用；密钥只在创建响应中出现一次。
  */
 export const tokensApi = {
-  async list(): Promise<Page<McpTokenInfo>> {
-    return asPage<McpTokenInfo>(await api<unknown>('/tokens'))
+  async list(): Promise<Page<AccessTokenInfo>> {
+    return asPage<AccessTokenInfo>(await api<unknown>('/tokens'))
   },
   create(input: { projectIds: Id[]; permissions: string[] }): Promise<CreatedToken> {
     return api<CreatedToken>('/tokens', { method: 'POST', body: input })
