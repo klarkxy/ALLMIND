@@ -17,7 +17,7 @@ export function Avatar({ presetId, size = 28, label }: AvatarProps) {
       aria-label={label ? `${label}的头像（${preset.name}）` : `头像预设 ${preset.name}`}
       style={{ width: size, height: size }}
     >
-      {preset.render()}
+      <img src={preset.image} alt="" width={size} height={size} draggable={false} />
     </span>
   )
 }

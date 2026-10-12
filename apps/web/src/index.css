@@ -199,7 +199,8 @@
 .evidence-note { font-size: 11.5px; color: #62666d; margin-bottom: 8px; }
 
 /* ------- 头像 ------- */
-.avatar { display: inline-flex; border-radius: 50%; overflow: hidden; flex-shrink: 0; }
+.avatar { display: inline-flex; flex-shrink: 0; }
+.avatar > img { width: 100%; height: 100%; object-fit: contain; }
 .task-owner { display: inline-flex; align-items: center; gap: 6px; }
 
 /* ------- markdown ------- */
