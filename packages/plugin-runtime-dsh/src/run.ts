@@ -49,6 +49,8 @@ import {
 } from './sandbox.ts'
 import { defaultAcpCommand, resolveArgv } from './command.ts'
 import { withDeadline } from './deadline.ts'
+import { ToolCallTracker } from './tool-calls.ts'
+import { stripWorkerCredentialEnv } from './worker-env.ts'
 
 const DEFAULT_EOF_GRACE_MS = 6_000
 const DEFAULT_GRACE_MS = 3_000
@@ -87,6 +89,7 @@ export class AcpRun implements RunHandle {
   private agent: AcpAgent | undefined
   private connectionClose: (() => void) | undefined
   private permissionWaiters = new Map<string, PendingPermission>()
+  private readonly toolCalls = new ToolCallTracker()
   private promptChain = Promise.resolve()
   private closed = false
   private readonly lifetime = new AbortController()
@@ -161,7 +164,7 @@ export class AcpRun implements RunHandle {
     const grant = await resolveRunGrant({ cwd, dshHome, sandbox: this.spec.sandbox })
     // Private env is applied after the caller env, so native-tools can pin
     // DSH_PERMISSION_MODE and the caller cannot widen it.
-    const childEnv = {
+    const childEnv = stripWorkerCredentialEnv({
       ...this.spec.env,
       ...await privateRunEnv({
         dshHome,
@@ -169,7 +172,7 @@ export class AcpRun implements RunHandle {
         tempRoot: grant.tempRoot,
         boundaryMode: grant.boundaryMode,
       }),
-    }
+    })
     const subprocess = this.options.host.subprocess
     const resolved = await withDeadline('ACP executable resolution', this.options.startupTimeoutMs ?? 120_000,
       () => resolveArgv(subprocess, this.spec.command ?? defaultAcpCommand(), childEnv), this.lifetime.signal)
@@ -430,6 +433,7 @@ export class AcpRun implements RunHandle {
 
   private onSessionUpdate(notification: SessionNotification): void {
     if (this.closed) return
+    this.toolCalls.observe(notification.update)
     this.hub.emit({
       type: 'acp_update',
       sessionId: notification.sessionId,
@@ -462,13 +466,17 @@ export class AcpRun implements RunHandle {
       }
       return { outcome: { outcome: 'cancelled' } }
     }
+    const merged = this.toolCalls.merge(request.toolCall)
     this.setState('awaiting_permission')
     this.hub.emit({
       type: 'permission',
       requestId,
       sessionId: request.sessionId,
       toolCallId: request.toolCall.toolCallId,
-      ...(request.toolCall.title ? { title: redactText(request.toolCall.title).slice(0, 1000) } : {}),
+      ...(merged.kind !== undefined ? { toolKind: merged.kind } : {}),
+      ...(merged.title ? { title: redactText(merged.title).slice(0, 1000) } : {}),
+      ...(merged.locations !== undefined ? { locations: merged.locations } : {}),
+      ...(merged.rawInput !== undefined ? { rawInput: merged.rawInput } : {}),
       options,
     })
     return await new Promise<RequestPermissionResponse>((resolve) => {

@@ -1,4 +1,5 @@
 export { ApplicationError } from './errors.ts'
+export { decidePermission, pathWithin, type PermissionRuleContext, type PermissionRuleDecision, type PermissionRuleRequest } from './permission-policy.ts'
 export { LachesisScheduler, type Config as LachesisSchedulerConfig } from './plugin.ts'
 export { RunSupervisor } from './supervisor.ts'
 export { visibleAssistantReply } from './response.ts'

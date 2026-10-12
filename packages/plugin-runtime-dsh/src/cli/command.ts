@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { HarnessDefinition } from '@lachesis/contracts'
 import type { RunSpec } from '../types.ts'
+import { stripWorkerCredentialEnv } from '../worker-env.ts'
 
 function command(value: unknown): string[] | undefined {
   if (value === undefined) return undefined
@@ -114,5 +115,5 @@ export function cliEnv(spec: RunSpec, temp: string): NodeJS.ProcessEnv {
   // ZCode otherwise defaults to persistent bypass. Request approval at startup.
   env.ZCODE_ACP_MODE = 'default'
   if (spec.harnessId === 'kimi-acp') env.KIMI_CODE_HOME = process.env.KIMI_CODE_HOME ?? join(homedir(), '.kimi-code')
-  return env
+  return stripWorkerCredentialEnv(env)
 }

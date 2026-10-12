@@ -6,13 +6,29 @@ import { DomainError, ErrorCode, type Claim, type DomainService } from '@lachesi
 import { ACP_REASONING_CONFIG_ID, RangeExitUnconfirmedError, RuntimeEnvironmentError, classifyRuntimeEnvironmentError, isManagedTerminationOutcome, type DshAcpExecutor, type RunEvent, type RunHandle } from '@lachesis/plugin-runtime-dsh'
 import { Workspace, prepareNativeSandboxDirectory } from '@lachesis/plugin-workspace'
 import { ApplicationError } from './errors.ts'
+import { decidePermission, pathWithin } from './permission-policy.ts'
 import { visibleAssistantReply } from './response.ts'
 
 const worker = { kind: 'worker' as const, id: 'lachesis-supervisor' }
 
+const DEFAULT_PERMISSION_TIMEOUT_MS = 10 * 60_000
+
+interface PendingPermissionQuestion {
+  requestId: string
+  optionIds: Set<string>
+  /** The offered reject_once option a timeout answers with. */
+  rejectOptionId: string
+  /** Recorded context for the run.permission_decision event on timeout. */
+  toolCallId: string
+  toolKind?: string
+  locations?: string[]
+  title?: string
+  timer: NodeJS.Timeout
+}
+
 interface ActiveRun {
   handle: RunHandle
-  questions: Map<string, { requestId: string; optionIds: Set<string> }>
+  questions: Map<string, PendingPermissionQuestion>
   finalText: string[]
   observed: Promise<void>
   environmentFailure: string | null
@@ -77,6 +93,8 @@ export class RunSupervisor {
   private timer: NodeJS.Timeout | null = null
   private ticking = false
   private stopping = false
+  /** How long an escalated permission question may stay pending; read once. */
+  private readonly permissionTimeoutMs: number
 
   /**
    * @param workspace — the process-wide Workspace; a second instance would stop
@@ -98,6 +116,9 @@ export class RunSupervisor {
     this.dataRoot = dataRoot
     this.runtime = runtime
     this.tickIntervalMs = tickIntervalMs
+    const parsedTimeout = Number.parseInt(process.env.LACHESIS_PERMISSION_TIMEOUT_MS ?? '', 10)
+    this.permissionTimeoutMs = Number.isInteger(parsedTimeout) && parsedTimeout > 0
+      ? parsedTimeout : DEFAULT_PERMISSION_TIMEOUT_MS
     this.workspace.configureStorageBackend(this.domain.storageReservationBackend())
     this.workspace.ledger.setManagedRoot(this.dataRoot)
     this.workspace.setStoragePolicy(this.domain.getStoragePolicy() ?? DEFAULT_STORAGE_POLICY)
@@ -126,6 +147,11 @@ export class RunSupervisor {
   async stop(): Promise<void> {
     this.stopping = true
     if (this.timer) clearInterval(this.timer)
+    // No permission timer may outlive the service or fire after it stopped.
+    for (const active of this.active.values()) {
+      for (const question of active.questions.values()) clearTimeout(question.timer)
+      active.questions.clear()
+    }
     let closeError: unknown
     try { await this.runtime.closeAll() } catch (error) { closeError = error }
     await Promise.allSettled([...this.tasks.values(), ...this.probes])
@@ -292,8 +318,49 @@ export class RunSupervisor {
     }
     const answered = this.domain.answerQuestion({ kind: 'operator', id: actorId }, runId, questionId, answers)
     active.questions.delete(questionId)
+    clearTimeout(question.timer)
     await active.handle.answerPermission(question.requestId, { optionId })
     return answered
+  }
+
+  /**
+   * An escalated permission the main agent never answered expires closed:
+   * the question is answered with reject_once through the same domain path so
+   * the issue returns to running, the worker is told, and the decision is
+   * durable for review.
+   */
+  private async expirePermission(runId: string, questionId: string): Promise<void> {
+    const active = this.active.get(runId)
+    const question = active?.questions.get(questionId)
+    if (!active || !question) return
+    try {
+      this.domain.answerQuestion({ kind: 'operator', id: 'lachesis-timeout' }, runId, questionId, { optionId: question.rejectOptionId })
+      active.questions.delete(questionId)
+      await active.handle.answerPermission(question.requestId, { optionId: question.rejectOptionId })
+      this.recordPermissionDecision(runId, {
+        toolCallId: question.toolCallId,
+        ...(question.toolKind !== undefined ? { kind: question.toolKind } : {}),
+        decision: 'timeout',
+        reason: 'no answer before the permission timeout',
+        actor: 'lachesis-timeout',
+        ...(question.locations !== undefined ? { locations: question.locations } : {}),
+        ...(question.title !== undefined ? { title: question.title } : {}),
+      })
+    } catch { /* The Run ended or was superseded while the timer fired. */ }
+  }
+
+  private recordPermissionDecision(runId: string, data: {
+    toolCallId: string
+    kind?: string
+    decision: 'allow' | 'deny' | 'escalate' | 'timeout'
+    reason: string
+    locations?: string[]
+    title?: string
+    actor?: string
+  }): void {
+    try {
+      this.domain.recordRunEvent(worker, runId, this.domain.getRun(runId).facts.generation, 'run.permission_decision', data)
+    } catch { /* The Run was cancelled or superseded; late observations are dropped. */ }
   }
 
   private async tick(): Promise<void> {
@@ -437,7 +504,11 @@ export class RunSupervisor {
         model: run.modelId,
         ...(run.reasoningEffort ? { reasoningEffort: run.reasoningEffort } : {}),
         ...(ocgKey && (run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID) === DEFAULT_HARNESS_ID ? { env: { OCG_GATEWAY_KEY: ocgKey } } : {}),
-        permissionMode: run.executionSnapshot?.attendance === 'bounded-unattended' ? 'allow-once' : 'defer',
+        // Streamed protocols (agy, codex print) cannot deliver an interactive
+        // permission request; they keep their own non-interactive approval mode.
+        // Everything else defers to the supervisor's permission policy.
+        permissionMode: ['agy', 'codex'].includes(getHarness(run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID)?.protocol ?? '')
+          ? 'allow-once' : 'defer',
         sandbox,
       })
       if (this.stopping) throw new Error('Service stopped before worker prompt')
@@ -533,6 +604,7 @@ export class RunSupervisor {
       }
     } finally {
       if (handle) await handle.close().catch(() => {})
+      if (live) for (const question of live.questions.values()) clearTimeout(question.timer)
       this.active.delete(run.id)
     }
   }
@@ -584,22 +656,87 @@ export class RunSupervisor {
       }
       if (event.type === 'permission') {
         try {
-          const question = this.domain.askQuestion(worker, run.id, generation, [{
-            id: 'optionId',
-            text: event.title ? `允许执行：${redact(event.title)}？` : '允许这次工具操作？',
-            options: event.options.map((option) => option.optionId),
-            optionLabels: Object.fromEntries(event.options.map((option) => [option.optionId, redact(option.name)])),
-            required: true,
-          }])
-          live.questions.set(question.id, {
-            requestId: event.requestId,
-            optionIds: new Set(event.options.map((option) => option.optionId)),
-          })
-        } catch { /* A cancelled or superseded Run cannot ask new questions. */ }
+          await this.decideLivePermission(run, generation, live, event)
+        } catch (permissionError) {
+          process.stderr.write(`Lachesis permission decision failed: ${errorText(permissionError)}\n`)
+        }
       }
       try { this.domain.recordRunEvent(worker, run.id, generation, `run.${event.type}`, eventData(event)) }
       catch { /* The Run was cancelled or superseded; late observations are dropped. */ }
     }
+  }
+
+  /**
+   * One permission request: the policy answers allow/deny immediately against
+   * the offered options, and only an undecidable request becomes a question
+   * with a bounded wait for the main agent's answer.
+   */
+  private async decideLivePermission(run: Run, generation: number, live: ActiveRun,
+    event: Extract<RunEvent, { type: 'permission' }>): Promise<void> {
+    const issue = this.domain.getIssue(run.issueId)
+    const project = this.domain.getProject(issue.projectId)
+    // The claim-time workspacePath is the project root; bindRun replaces it
+    // with the prepared execution workspace before the worker starts. A root
+    // still inside the project target means preparation never ran — fail closed.
+    const workspaceRoot = this.domain.getRun(run.id).run.workspacePath
+      || join(this.workspace.executionRoot, run.id, 'box', 'work')
+    const rule = pathWithin(workspaceRoot, project.rootPath)
+      ? { decision: 'deny' as const, reason: 'workspace is not prepared' }
+      : await decidePermission(
+        { toolKind: event.toolKind, title: event.title, locations: event.locations, rawInput: event.rawInput },
+        {
+          workspaceRoot,
+          writableRoots: [workspaceRoot, join(this.workspace.executionRoot, run.id, 'tmp')],
+          readRoots: [],
+          protectedRoots: [project.rootPath, this.dataRoot],
+          attendance: run.executionSnapshot?.attendance ?? 'manual',
+        })
+    const allowOpt = event.options.find((option) => option.kind === 'allow_once' || option.optionId === 'allow-once')
+    const rejectOpt = event.options.find((option) => option.kind === 'reject_once' || option.optionId === 'reject-once')
+    const decisionEvent = {
+      toolCallId: event.toolCallId,
+      ...(event.toolKind !== undefined ? { kind: event.toolKind } : {}),
+      locations: event.locations ?? [],
+      ...(event.title !== undefined ? { title: redact(event.title) } : {}),
+    }
+    const deny = async (reason: string): Promise<void> => {
+      this.recordPermissionDecision(run.id, { ...decisionEvent, decision: 'deny', reason })
+      if (rejectOpt !== undefined) await live.handle.answerPermission(event.requestId, { optionId: rejectOpt.optionId })
+      else await live.handle.answerPermission(event.requestId, { cancelled: true })
+    }
+    if (rule.decision === 'allow' && allowOpt !== undefined) {
+      this.recordPermissionDecision(run.id, { ...decisionEvent, decision: 'allow', reason: rule.reason })
+      await live.handle.answerPermission(event.requestId, { optionId: allowOpt.optionId })
+      return
+    }
+    // An allow the agent cannot express once-only is not safe to pick from
+    // allow_always; treat it like anything else the policy could not settle.
+    const escalatable = rule.decision === 'escalate' || (rule.decision === 'allow' && allowOpt === undefined)
+    if (!escalatable || allowOpt === undefined || rejectOpt === undefined) {
+      await deny(escalatable ? `${rule.reason}; no once-only options offered` : rule.reason)
+      return
+    }
+    const locationsText = event.locations?.length ? `\n路径：${event.locations.map((path) => redact(path)).join(', ')}` : ''
+    const question = this.domain.askQuestion(worker, run.id, generation, [{
+      id: 'optionId',
+      text: `允许执行（${event.toolKind ?? 'unknown'}）${event.title ? `：${redact(event.title)}` : ''}？${locationsText}`,
+      options: event.options.map((option) => option.optionId),
+      optionLabels: Object.fromEntries(event.options.map((option) => [option.optionId, redact(option.name)])),
+      required: true,
+    }])
+    const timer = setTimeout(() => { void this.expirePermission(run.id, question.id) }, this.permissionTimeoutMs)
+    timer.unref()
+    live.questions.set(question.id, {
+      requestId: event.requestId,
+      optionIds: new Set(event.options.map((option) => option.optionId)),
+      rejectOptionId: rejectOpt.optionId,
+      toolCallId: event.toolCallId,
+      ...(event.toolKind !== undefined ? { toolKind: event.toolKind } : {}),
+      ...(event.locations !== undefined ? { locations: event.locations } : {}),
+      ...(event.title !== undefined ? { title: redact(event.title) } : {}),
+      timer,
+    })
+    this.recordPermissionDecision(run.id, { ...decisionEvent, decision: 'escalate', reason: rule.reason })
   }
 
   createCheckpoint(runId: string, reason = 'Explicit snapshot of unfinished work'): Promise<RunCheckpoint> {

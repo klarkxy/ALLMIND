@@ -36,14 +36,16 @@ CLI 执行器由 Lachesis 自行维护，不依赖 Agent-Bridge 服务或代码�
 
   | ACP `kind` | 规则 |
   |---|---|
-  | `edit` / `delete` / `move` | `locations` 经 realpath 后位于工作区内则放行，否则拒绝 |
-  | `read` / `search` | 工作区内或已声明的参考路径内放行，否则拒绝 |
+  | `edit` / `delete` / `move` | `locations` 经 realpath 后位于工作区或本 Run 临时目录内则放行，否则拒绝；无 `locations` 视为无法判定 |
+  | `read` / `search` | 工作区、临时目录或已声明的参考路径内放行，否则拒绝；无 `locations` 放行（默认作用于工作目录） |
   | `fetch` | 拒绝 |
+  | `think` / `switch_mode` | 放行 |
   | `execute` | 放行，命中出界规则则拒绝（见下） |
-  | 其他 / 无法判定 | 上报主 Agent |
+  | `other` / 无 `kind` / 无法判定 | 人工值守上报主 Agent；有界无人值守直接拒绝 |
 
-- 规则无法判定的审批与 CLI 的用户提问上报主 Agent（经 `wait` 返回，网页中人也可代答）。默认超时：审批 10 分钟未答则拒绝该次请求；提问 30 分钟未答则取消该提问，worker 自行判断继续。两者都不终止 Run。
-- shell 无法静态判定影响范围，因此去除其「武装」而不是拦截：环境中移除令牌类变量（如 `GITHUB_TOKEN`、`GH_TOKEN`、`NPM_TOKEN`）、清空 git 凭据助手、设置 `GIT_TERMINAL_PROMPT=0`，工作区内如有 Git 元数据则移除 remote。另加一层尽力而为的出界规则（如 `git push`、`curl`、`Invoke-WebRequest`、工作区外绝对路径），它不是安全边界。
+- 许多 CLI 先发 `tool_call` 通知、再发只带 `toolCallId` 的权限请求，运行时按 `toolCallId` 合并此前的 `kind`、`locations`、`rawInput` 再判定。放行只选 `allow_once`，从不选 `allow_always`。每次判定记为 `run.permission_decision` 事件，供人审查。
+- 规则无法判定的审批上报主 Agent（经 `wait` 返回，网页中人也可代答），10 分钟（`LACHESIS_PERMISSION_TIMEOUT_MS`）未答则以 `lachesis-timeout` 身份拒绝该次请求，Run 继续。ACP 目前没有独立的「向用户提问」通道，worker 的疑问通过最终回复或交付说明返回，由主 Agent 补充说明或返工；原定的「提问 30 分钟取消」不实现。
+- shell 无法静态判定影响范围，因此去除其「武装」而不是拦截：worker 环境中移除发布、代码托管与云平台凭据（如 `GITHUB_TOKEN`、`GH_TOKEN`、`NPM_TOKEN`、`AWS_*`），保留模型凭据；清空 git 凭据助手，设置 `GIT_TERMINAL_PROMPT=0`。Git 项目的工作区由提交对象物化而成，不含 `.git`，无 remote 可用。另加一层尽力而为的出界规则：命令含 `git push`、`curl`、`Invoke-WebRequest`、`gh`、`ssh` 等，或含目标项目、Lachesis 数据目录的绝对路径时拒绝。规则不拦「任意工作区外路径」，否则 `C:\Program Files` 之类的工具路径会持续误拒。它不是安全边界。
 - CLI 自带沙箱的（DSH 工具沙箱、Codex `workspace-write`）启用之。无交互权限通道的执行器（Codex print、Antigravity）依赖其自身模式。会绕过 ACP 的内置联网工具在 Profile 的 CLI 配置中关闭。
 - 每个 Run 如实记录约束来源：`cli-native` 或 `none`。威胁模型是「worker 会犯错」，不是「worker 有恶意」；工作区外的意外写入不进入交付，但可能影响本机文件，这一残余风险被接受。
 
@@ -80,7 +82,6 @@ Lachesis 只产出冻结交付：Git 项目为相对 base revision 的 patch 与
 - 去掉 Lachesis 的应用步骤后，依赖工单如何判定前置已落地（例如由主 Agent 显式标记已应用及目标版本）。
 - cordis 插件架构是否保留。
 - 哪些 CLI 的内置联网工具不经 ACP 权限请求（逐家核实）。
-- 隔离工作区是否携带 Git 元数据，以及 remote 的处理方式。
 
 ## 实施顺序
 

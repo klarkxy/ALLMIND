@@ -12,6 +12,7 @@ import { assertAbsoluteDirectory, assertIsolatedDshHome } from '../paths.ts'
 import { redactText } from '../redaction.ts'
 import { assertGrantableRoot, assertSiblingTemp } from '../sandbox.ts'
 import { disposeAcpChild, isManagedTerminationOutcome, type SubprocessHost } from '../subprocess.ts'
+import { ToolCallTracker } from '../tool-calls.ts'
 import type { DeliveryStatus, ExecutorOptions, PermissionAnswer, ProcessFacts, PromptReceipt, RouteSelection, RunEvent, RunHandle, RunOutcome, RunSpec, RunState } from '../types.ts'
 import { cliEnv, resolveCliCommand } from './command.ts'
 import { readJsonl, streamArgv } from './jsonl.ts'
@@ -40,6 +41,7 @@ export class CliRun implements RunHandle {
   private rootEvidence?: RootEvidence
   private children = new Map<SubprocessHandle, { exited: boolean; settled: boolean; terminatedAfterPrompt?: boolean; outcome?: SubprocessOutcome }>()
   private pending = new Map<string, { options: RequestPermissionRequest['options']; resolve: (answer: RequestPermissionResponse) => void }>()
+  private readonly toolCalls = new ToolCallTracker()
   private lifetime = new AbortController()
   private chain = Promise.resolve()
   private closing?: Promise<void>
@@ -108,7 +110,7 @@ export class CliRun implements RunHandle {
         this.primaryChild = child
         this.rootEvidence = readRootEvidence(child.control)
         const connection = connectAcpClient(child, {
-          onUpdate: notification => this.hub.emit({ type: 'acp_update', ...notification }),
+          onUpdate: notification => { this.toolCalls.observe(notification.update); this.hub.emit({ type: 'acp_update', ...notification }) },
           onPermission: (request, requestId) => this.permission(request, requestId),
         })
         this.agent = connection.agent
@@ -199,9 +201,13 @@ export class CliRun implements RunHandle {
       this.lifetime.abort(new Error(`${this.harness.name} does not advertise one-time permission options`))
       return { outcome: { outcome: 'cancelled' } }
     }
+    const merged = this.toolCalls.merge(request.toolCall)
     this.stateTo('awaiting_permission')
     this.hub.emit({ type: 'permission', requestId, sessionId: request.sessionId, toolCallId: request.toolCall.toolCallId,
-      ...(request.toolCall.title ? { title: redactText(request.toolCall.title) } : {}),
+      ...(merged.kind !== undefined ? { toolKind: merged.kind } : {}),
+      ...(merged.title ? { title: redactText(merged.title) } : {}),
+      ...(merged.locations !== undefined ? { locations: merged.locations } : {}),
+      ...(merged.rawInput !== undefined ? { rawInput: merged.rawInput } : {}),
       options: options.map(o => ({ optionId: o.optionId, name: o.name, kind: o.kind })) })
     return await new Promise(resolve => this.pending.set(requestId, { options, resolve }))
   }

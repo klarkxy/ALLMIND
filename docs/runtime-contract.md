@@ -23,6 +23,25 @@
 敏感环境变量由 dsh subprocess 默认从父进程环境中清除。给自定义 OCG 路由提供的 `OCG_GATEWAY_KEY` 必须明确传给 ACP 子进程；不得写入 Profile、工单、日志或文档。dsh 工具子进程仍按其自己的环境清理规则处理凭据。
 ACP 文本流可能把同一凭据拆在多个事件里，持久事件因此只保留文本更新的类型等元数据；完整回复在形成交付摘要前整体脱敏。
 
+## 权限判定
+
+worker 的 ACP 权限请求由确定性规则当场回答，只有规则无法判定的才上报。许多 agent 先发 `tool_call` 通知、再发只带 `toolCallId` 的权限请求；运行时按 `toolCallId` 合并此前通知里最新的 `kind`、`locations`、`rawInput` 再交给规则，请求自带字段优先。规则不是安全边界，只是防错的护栏。
+
+| 工具 `kind` | 判定 |
+|---|---|
+| `fetch` | 拒绝 |
+| `think` / `switch_mode` | 放行 |
+| `edit` / `delete` / `move` | 所有 `locations` 经 realpath（取最近存在的祖先再接回剩余部分）落在工作区或本 Run 临时目录内则放行，任一在外拒绝；无 `locations` 无法判定 |
+| `read` / `search` | 无 `locations` 放行（默认作用于工作目录）；全部落在可写或声明的只读根内放行，否则拒绝 |
+| `execute` | 命中出界规则则拒绝：命令文本含 `git push`、`curl`、`wget`、`Invoke-WebRequest`、`gh`、`ssh`、`scp`、`docker push`、`npm/pnpm/yarn publish` 等，或含受保护根（工单项目目标、Lachesis 数据目录）的绝对路径。否则放行；不拦「任意工作区外路径」，避免 `C:\Program Files` 类误拒 |
+| `other` / 无 `kind` / 无法判定 | 人工值守上报主 Agent；有界无人值守直接拒绝 |
+
+放行只选 `allow_once`，不选 `allow_always`；拒绝选 `reject_once`，选项缺失时回 `cancelled`。每次判定记为持久 `run.permission_decision` 事件（`toolCallId`、`kind`、`decision`、`reason`、`locations`、脱敏 `title`），包括超时决定。上报生成普通问题，经工单问题流程由主 Agent 或网页操作者回答；默认 10 分钟（`LACHESIS_PERMISSION_TIMEOUT_MS`）未答则以 `lachesis-timeout` 身份按 `reject_once` 拒绝并让 Run 继续。
+
+无交互权限通道的执行器（Antigravity、Codex print）保持自身单次放行模式，其余执行器一律把权限请求交给本规则，与工单 attendance 无关。
+
+worker 环境去除发布、代码托管与云平台凭据（`GITHUB_TOKEN`/`GH_TOKEN`、`GITLAB_TOKEN`、`NPM_TOKEN`/`NODE_AUTH_TOKEN`、`AWS_*`、`AZURE_*`、`GOOGLE_APPLICATION_CREDENTIALS`、`SSH_AUTH_SOCK` 等固定名单），保留模型凭据（`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`OCG_GATEWAY_KEY`、`DEEPSEEK_API_KEY` 等，不按 `*_API_KEY` 模式匹配）。同时设 `GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`，清空 `GIT_ASKPASS`/`SSH_ASKPASS`，并通过 `GIT_CONFIG_*` 追加 `credential.helper=` 置空 git 凭据助手。
+
 ## 本机 OCG 配置示例
 
 仅在本机 OCG 已启用相应模型协议时使用。将下面内容放入服务数据目录 `dsh/cordis.patch.yml`；端口按 OCG 当前监听值修改。Key 通过启动 Lachesis 进程时的 `OCG_GATEWAY_KEY` 环境变量提供，配置文件只保留引用。

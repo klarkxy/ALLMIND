@@ -240,9 +240,25 @@ const app = agent({ name: 'lachesis-acp-fixture' })
       }
     }
 
-    if (text.includes('PERMISSION')) {      const permission = await client.request(methods.client.session.requestPermission, {
+    if (text.includes('PERMISSION')) {
+      const context = text.includes('PERMISSION_CONTEXT')
+      if (context) {
+        await client.notify(methods.client.session.update, {
+          sessionId: record.sessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'fixture-tool-ctx',
+            title: 'Write src/index.ts',
+            kind: 'edit',
+            status: 'pending',
+            locations: [{ path: join(record.cwd, 'src', 'index.ts') }],
+            rawInput: { path: 'src/index.ts', content: 'fixture' },
+          },
+        })
+      }
+      const permission = await client.request(methods.client.session.requestPermission, {
         sessionId: record.sessionId,
-        toolCall: { toolCallId: 'fixture-tool-1' },
+        toolCall: { toolCallId: context ? 'fixture-tool-ctx' : 'fixture-tool-1' },
         options: [
           { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
           { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },

@@ -267,7 +267,12 @@ export type RunEvent =
       requestId: string
       sessionId: string
       toolCallId: string
+      /** Tool kind merged from tool_call notifications and the request itself. */
+      toolKind?: string
       title?: string
+      /** Affected file paths merged the same way; entries carry paths only. */
+      locations?: string[]
+      rawInput?: unknown
       options: PermissionOption[]
     }
   | { type: 'prompt_ended'; stopReason: StopReason }

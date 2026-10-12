@@ -127,7 +127,7 @@ test('Issue executes in an isolated directory, freezes, integrates, and applies 
     assert.equal(spec.sandbox?.workspaceRoot, join(executionRoot, 'box'))
     assert.equal(spec.sandbox?.tempRoot, join(executionRoot, 'tmp'))
     assert.equal(spec.sandbox?.accessMode, 'workspace-write')
-    assert.equal(spec.permissionMode, 'allow-once')
+    assert.equal(spec.permissionMode, 'defer')
     assert.equal(detail.deliveries[0]?.files[0]?.path, 'result.txt')
     await assert.rejects(readFile(join(projectRoot, 'result.txt')))
     const accepted = await invoke('issue.accept', { issueId: issue.id, deliveryId: detail.deliveries[0]!.id,
