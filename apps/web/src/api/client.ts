@@ -230,9 +230,9 @@ export const profilesApi = {
   create(input: CreateProfileInput): Promise<Profile> {
     return api<Profile>('/profiles', { method: 'POST', body: input })
   },
-  capabilities(providerRef: string, modelId: string, boundaryMode: ExecutionBoundaryMode = 'whole-range', harnessId?: string, configJson?: string): Promise<ProfileCapabilities> {
+  capabilities(providerRef: string, modelId: string, harnessId?: string, configJson?: string): Promise<ProfileCapabilities> {
     return api<ProfileCapabilities>('/profiles/capabilities', {
-      method: 'POST', body: { providerRef, modelId, boundaryMode, harnessId, configJson },
+      method: 'POST', body: { providerRef, modelId, harnessId, configJson },
     })
   },
   update(id: Id, patch: Partial<CreateProfileInput> & { disabled?: boolean }, expectedRevision: number): Promise<Profile> {

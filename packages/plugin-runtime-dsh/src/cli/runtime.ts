@@ -45,8 +45,8 @@ export class LocalHarnessRuntime implements DshAcpExecutor {
     const harness = getHarness(policy.harnessId ?? DEFAULT_HARNESS_ID)
     if (!harness) return { supported: false, diagnostic: 'Unknown harness ID' }
     if (harness.protocol === 'dsh') return this.dsh.executionPolicySupport(policy)
-    if (policy.accessMode !== 'workspace-write' || policy.requireFull) return {
-      supported: false, diagnostic: 'Local CLI harnesses require workspace-write trusted-host execution; read-only and full confinement are unavailable' }
+    if (policy.requireFull) return {
+      supported: false, diagnostic: 'Full isolation is no longer supported; local CLI harnesses run trusted-host' }
     if ((harness.protocol === 'agy' || harness.protocol === 'codex') && policy.attendance === 'manual') return {
       supported: false, diagnostic: `${harness.name} print mode requires bounded unattended execution` }
     return { supported: true, diagnostic: null }

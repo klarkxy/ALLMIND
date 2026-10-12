@@ -89,16 +89,15 @@ export async function createToolProbeBackend(
     tempRoot: grant.tempRoot,
     boundaryMode: grant.boundaryMode,
   })
-  // native-tools exercises the session cwd the DSH tools will use. whole-range
-  // keeps the outer box grant. Home and temp were already checked against that box.
-  const policyRoot = grant.boundaryMode === 'native-tools' ? cwd : grant.workspaceRoot
+  // The tool boundary is the session cwd the DSH tools will use; home and temp
+  // were already checked against the run box.
   const dshEnv: DshEnvironment = { DSH_HOME: privateEnv.DSH_HOME ?? dshHome }
   await requireNativeWindowsJob()
   const ctx = createContext()
   try {
     await ctx.plugin(LocalSubprocessRuntime)
     await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SandboxPolicyService, { mode: grant.mode, workspaceRoot: policyRoot })
+    await ctx.plugin(SandboxPolicyService, { mode: grant.mode, workspaceRoot: cwd })
     await ctx.plugin(LocalSandboxProvider, { probeTimeoutMs: Math.min(timeoutMs, 5_000) })
     await ctx.plugin(SandboxedFileSystem, { cwd })
     const config = { cwd, timeoutMs, maxTimeoutMs: timeoutMs, maxOutputBytes: 8_192, maxSpillBytes: 8_192, graceMs: 1_000 }

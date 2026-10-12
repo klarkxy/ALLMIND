@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { DomainError, ErrorCode, openDomain } from '../src/index.ts'
-import { DEFAULT_HARNESS_ID, MIGRATION_V1, MIGRATION_V2, SCHEMA_VERSION } from '../src/schema.ts'
+import { DEFAULT_HARNESS_ID, MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, SCHEMA_VERSION } from '../src/schema.ts'
 import { openTemp, operator, profileInput } from './helpers.ts'
 
 function v2Database(t: { after: (fn: () => void) => void }): string {
@@ -187,4 +187,47 @@ test('updateProfile can switch a profile to another harness', (t) => {
   assert.equal(disabled.revision, switched.revision)
   assert.equal(disabled.disabled, true)
   assert.deepEqual(JSON.parse(domain.getProfile(profile.id).configJson), { model: 'gpt-5-codex' })
+})
+
+test('V7 strips boundaryMode from the current profile config and leaves revisions untouched', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lachesis-v6-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const databasePath = join(dir, 'domain.sqlite')
+  const db = new DatabaseSync(databasePath)
+  db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT;`)
+  for (const [index, sql] of [MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6].entries()) {
+    db.exec(sql)
+    db.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(index + 1, '2026-01-01T00:00:00Z')
+  }
+  const insertProfile = db.prepare(
+    `INSERT INTO profiles (id, name, avatar_preset_id, provider_ref, model_id, reasoning_effort, revision, disabled, created_at, harness_id, config_json)
+     VALUES (?, ?, ?, ?, ?, NULL, 1, 0, '2026-01-01T00:00:00.000Z', ?, ?)`)
+  insertProfile.run('p-boundary', 'Legacy', 'preset-1', 'deepseek', 'v3', DEFAULT_HARNESS_ID,
+    '{"providerRef":"deepseek","modelId":"v3","boundaryMode":"whole-range"}')
+  insertProfile.run('p-clean', 'Clean', 'preset-1', 'local-ocg', 'test-model', DEFAULT_HARNESS_ID,
+    '{"providerRef":"local-ocg","modelId":"test-model"}')
+  db.prepare(
+    `INSERT INTO profile_revisions (profile_id, revision, provider_ref, model_id, reasoning_effort, created_at, harness_id, config_json)
+     VALUES ('p-boundary', 1, 'deepseek', 'v3', NULL, '2026-01-01T00:00:00Z', ?, ?)`,
+  ).run(DEFAULT_HARNESS_ID, '{"providerRef":"deepseek","modelId":"v3","boundaryMode":"whole-range"}')
+  db.close()
+
+  const domain = openDomain({ databasePath, recoverInterrupted: false })
+  try {
+    assert.equal(domain.schemaVersion(), SCHEMA_VERSION)
+    const stripped = domain.getProfile('p-boundary')
+    assert.deepEqual(JSON.parse(stripped.configJson), { providerRef: 'deepseek', modelId: 'v3' })
+    const clean = domain.getProfile('p-clean')
+    assert.deepEqual(JSON.parse(clean.configJson), { providerRef: 'local-ocg', modelId: 'test-model' })
+    const raw = new DatabaseSync(databasePath)
+    try {
+      const revision = raw.prepare('SELECT config_json FROM profile_revisions WHERE profile_id = ?').get('p-boundary') as
+        { config_json: string }
+      assert.equal(JSON.parse(revision.config_json).boundaryMode, 'whole-range')
+    } finally {
+      raw.close()
+    }
+  } finally {
+    domain.close()
+  }
 })

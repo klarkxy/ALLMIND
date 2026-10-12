@@ -1,4 +1,14 @@
-export const SCHEMA_VERSION = 6
+export const SCHEMA_VERSION = 7
+
+/**
+ * `boundaryMode` is no longer a profile configuration input: DSH always runs
+ * native-tools and CLI harnesses always run trusted-host. Strip it from the
+ * current profile config only; `profile_revisions` history stays untouched.
+ */
+export const MIGRATION_V7 = `
+UPDATE profiles SET config_json = json_remove(config_json, '$.boundaryMode')
+WHERE json_type(config_json, '$.boundaryMode') IS NOT NULL;
+`
 
 /** Lachesis no longer applies deliveries; the main agent marks them applied. */
 export const MIGRATION_V6 = `

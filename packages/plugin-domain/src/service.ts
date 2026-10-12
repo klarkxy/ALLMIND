@@ -32,9 +32,9 @@ import type {
   StorageReservation,
   StorageReservationBackend,
 } from '@lachesis/contracts'
-import { DEFAULT_STORAGE_POLICY, getHarness, CLI_ADAPTER_VERSION, type ExecutionBoundaryMode, type AttendanceMode } from '@lachesis/contracts'
+import { DEFAULT_STORAGE_POLICY, getHarness, CLI_ADAPTER_VERSION, type AttendanceMode } from '@lachesis/contracts'
 import { DomainError, ErrorCode } from './errors.ts'
-import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
+import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
 import type {
   Actor,
   BindRunInput,
@@ -146,7 +146,7 @@ export function hasDependencyCycle(edges: Map<string, readonly string[]>): boole
 export class DomainService {
   private readonly db: DatabaseSync
   private storageAdmissions: Map<Id, StorageAdmission> | null = null
-  private executionPolicySupport: ((policy: { harnessId: string; attendance: AttendanceMode; accessMode: 'read-only' | 'workspace-write'; requireFull: boolean; boundaryMode: ExecutionBoundaryMode }) => string | null) | null = null
+  private executionPolicySupport: ((policy: { harnessId: string; attendance: AttendanceMode; accessMode: 'read-only' | 'workspace-write'; requireFull: boolean }) => string | null) | null = null
 
   private constructor(db: DatabaseSync) {
     this.db = db
@@ -990,7 +990,7 @@ export class DomainService {
     this.storageAdmissions = admissions
   }
 
-  setExecutionPolicySupport(check: ((policy: { harnessId: string; attendance: AttendanceMode; accessMode: 'read-only' | 'workspace-write'; requireFull: boolean; boundaryMode: ExecutionBoundaryMode }) => string | null) | null): void {
+  setExecutionPolicySupport(check: ((policy: { harnessId: string; attendance: AttendanceMode; accessMode: 'read-only' | 'workspace-write'; requireFull: boolean }) => string | null) | null): void {
     this.executionPolicySupport = check
   }
 
@@ -1170,19 +1170,18 @@ export class DomainService {
     if (!harness) return result('profile_unavailable', 'This harness is not supported')
     const config = resolveProfileConfig({}, profile)
     const capability = JSON.parse(config.configJson) as Record<string, unknown>
-    if (harness.protocol !== 'dsh' && (issue.accessMode === 'read-only' || issue.isolationRequirement === 'full')) {
-      return result('profile_unavailable', 'This CLI requires workspace-write on a trusted host')
-    }
     if (['agy', 'codex'].includes(harness.protocol) && issue.attendance !== 'bounded-unattended') {
       return result('profile_unavailable', `${harness.name} print mode requires bounded-unattended attendance`)
     }
     if (capability.maxAccessMode === 'read-only' && issue.accessMode !== 'read-only') return result('profile_unavailable', 'Profile permits read-only work only')
     if (capability.maxAttendance === 'manual' && issue.attendance === 'bounded-unattended') return result('profile_unavailable', 'Profile requires manual attendance')
-    if (capability.boundaryMode === 'native-tools' && (issue.accessMode === 'read-only' || issue.isolationRequirement === 'full')) {
-      return result('profile_unavailable', 'Native tools require workspace-write on a trusted host')
+    // Stored values are never rewritten; a pre-upgrade 'full' issue reports
+    // that its isolation can no longer be provided.
+    if (issue.isolationRequirement === 'full') {
+      return result('profile_unavailable', 'full isolation is no longer supported; cancel or re-create this issue')
     }
     const unsupportedPolicy = this.executionPolicySupport?.({ harnessId: profile.harnessId, attendance: issue.attendance ?? 'manual', accessMode: issue.accessMode ?? 'workspace-write',
-      requireFull: issue.isolationRequirement === 'full', boundaryMode: harness.protocol !== 'dsh' ? 'trusted-host' : capability.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range' })
+      requireFull: false })
     if (unsupportedPolicy) return result('profile_unavailable', unsupportedPolicy)
     if (!this.dependenciesSatisfied(issue.dependsOn)) return result('dependency', 'Dependencies must be accepted and applied')
     const dispatch = this.getProjectDispatchState(issue.projectId)
@@ -1704,6 +1703,10 @@ export class DomainService {
       this.db.exec(MIGRATION_V6)
       this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)').run(nowIso())
     })
+    if (version < 7) this.tx(() => {
+      this.db.exec(MIGRATION_V7)
+      this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (7, ?)').run(nowIso())
+    })
   }
 
   private tx<T>(fn: () => T): T {
@@ -1783,10 +1786,13 @@ export class DomainService {
   }
 
   private assertExecutionPolicy(input: { accessMode?: unknown; attendance?: unknown; isolationRequirement?: unknown }): void {
+    if (input.isolationRequirement === 'full') {
+      throw new DomainError(ErrorCode.invalidInput, "isolationRequirement 'full' is no longer supported; workers always run trusted-host")
+    }
     for (const [value, choices, name] of [
       [input.accessMode, ['read-only', 'workspace-write'], 'accessMode'],
       [input.attendance, ['manual', 'bounded-unattended'], 'attendance'],
-      [input.isolationRequirement, ['trusted-host', 'full'], 'isolationRequirement'],
+      [input.isolationRequirement, ['trusted-host'], 'isolationRequirement'],
     ] as const) {
       if (value !== undefined && !choices.includes(value as never)) {
         throw new DomainError(ErrorCode.invalidInput, `Invalid ${name}`)
@@ -1804,12 +1810,12 @@ export class DomainService {
     if (harness && harness.protocol !== 'dsh' && configObject.command === undefined) configObject.command = [...harness.command]
     if (configObject.maxAccessMode === 'read-only' && issue.accessMode !== 'read-only') return null
     if (configObject.maxAttendance === 'manual' && issue.attendance === 'bounded-unattended') return null
-    if (configObject.boundaryMode === 'native-tools' && (issue.accessMode === 'read-only' || issue.isolationRequirement === 'full')) return null
+    if (issue.isolationRequirement === 'full') return null
     const snapshot: ExecutionSnapshot = {
       schemaVersion: 1, harnessId: config.harnessId, adapterVersion: harness?.protocol === 'dsh' ? '0.1.7-alpha.2' : CLI_ADAPTER_VERSION, config: configObject,
       accessMode: issue.accessMode ?? 'workspace-write', attendance: issue.attendance ?? 'manual',
       isolationRequirement: issue.isolationRequirement ?? 'trusted-host', capacityKey: config.providerRef,
-      boundaryMode: harness?.protocol !== 'dsh' ? 'trusted-host' : configObject.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range',
+      boundaryMode: harness?.protocol === 'dsh' ? 'native-tools' : 'trusted-host',
       sourceSelection: { kind: this.getProject(issue.projectId).kind, baseRef: admission?.sourceRef ?? options.baseRef ?? null },
     }
     const now = nowIso()

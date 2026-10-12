@@ -20,9 +20,9 @@ function pidAlive(pid: number): boolean {
 }
 
 /**
- * Walk a live process's real ancestor chain. The confined worker is no longer a
- * direct child of the subprocess-local Job runner — the sandbox wrap sits
- * between them — so containment is proved by ancestry, not by one PID edge.
+ * Walk a live process's real ancestor chain. The Job runner may spawn the
+ * worker through a helper, so containment is proved by ancestry, not by one
+ * PID edge.
  */
 function ancestorsOf(pid: number): number[] {
   const chain: number[] = []
@@ -155,18 +155,18 @@ test('Windows native Job stops worker and descendant after an ungraceful runtime
     for (const file of ['agent-parent.pid', 'agent.pid', 'child.pid']) {
       pids.push(Number(await readFile(join(workspace.cwd, file), 'utf8')))
     }
-    const [agentParentPid] = pids
+    const [, agentPid] = pids
     const runnerPid = launch.runnerPid
     assert.ok(runnerPid && runnerPid !== parent.pid, 'worker must be launched by the native runner, not directly by fallback')
     const nativeRunner = await realpath(fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-subprocess-local/runner')))
     assert.equal(launch.runnerEntry, nativeRunner)
-    // The Run is spawned confined, so the native Job runner now owns a sandbox
-    // wrap that in turn owns the worker. Containment is the whole chain, so
-    // assert the chain rather than one direct-parent edge.
-    const chain = ancestorsOf(agentParentPid)
-    t.diagnostic(`workerAncestry=${JSON.stringify([agentParentPid, ...chain])} jobRunner=${runnerPid}`)
+    // The worker is launched inside the Job range by the native runner. Without
+    // an outer wrap the runner may be its direct parent, so assert the chain
+    // rather than one direct-parent edge.
+    const chain = ancestorsOf(agentPid)
+    t.diagnostic(`workerAncestry=${JSON.stringify([agentPid, ...chain])} jobRunner=${runnerPid}`)
     assert.ok(chain.includes(runnerPid),
-      `the native Job runner ${runnerPid} must be an ancestor of the confined worker, saw ${JSON.stringify(chain)}`)
+      `the native Job runner ${runnerPid} must be an ancestor of the worker, saw ${JSON.stringify(chain)}`)
     assert.ok(chain.includes(parent.pid), 'the crashed runtime parent must be the root of the worker chain')
     assert.doesNotMatch(stderr, /weaker process-tree containment/)
     const heartbeatPath = join(workspace.cwd, 'heartbeat.txt')

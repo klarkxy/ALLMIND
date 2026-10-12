@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { classifyRunnerFailure, matchesSignature, type ConfinedArgv, type RunnerFailureRule, type SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
+import type { ConfinedArgv, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { ExecutionPolicyError } from './errors.ts'
 import { assertIsolatedDshHome } from './paths.ts'
 import {
@@ -16,7 +16,6 @@ import {
   type RunSandboxFacts,
   type RunSandboxMode,
   type RunSandboxSpec,
-  type RunSandboxVerdict,
 } from './types.ts'
 
 export { DEFAULT_RUN_BOUNDARY_MODE, DEFAULT_RUN_SANDBOX_MODE }
@@ -161,9 +160,8 @@ async function ensureRealDirectory(path: string, boundary?: string): Promise<voi
 /**
  * Fixed facts from installed `@deepseek-ai/dsh-sandbox-local` 0.1.7-alpha.2.
  * `windows-acl` is the sole win32 rung and its static enforcement is partial.
- * Linux probes bwrap then Landlock, so full is not known until wrap.
- * Darwin's sole seatbelt rung is statically full, but read-only still waits
- * for a verified state-only probe.
+ * Linux probes bwrap then Landlock; Darwin's sole seatbelt rung is statically
+ * full. These describe the pinned tool backends, not a removed outer wrap.
  */
 const PINNED_LOCAL_BACKEND: Partial<Record<string, { runner: string; enforcement: 'full' | 'partial' | 'probed' }>> = {
   win32: { runner: 'windows-acl', enforcement: 'partial' },
@@ -171,97 +169,90 @@ const PINNED_LOCAL_BACKEND: Partial<Record<string, { runner: string; enforcement
   linux: { runner: 'bwrap', enforcement: 'probed' },
 }
 
-/** Queue-time answer for one access mode. Does not spawn, wrap, or write. */
+/**
+ * Queue-time answer for one access mode. Does not spawn, wrap, or write.
+ * Read-only is a rule-level guard, so every platform supports it; only full
+ * isolation is refused.
+ */
 export function nativeExecutionPolicySupport(
   policy: ExecutionPolicyRequest,
-  platform: NodeJS.Platform = process.platform,
 ): ExecutionPolicySupport {
   if (policy.accessMode !== 'read-only' && policy.accessMode !== 'workspace-write') {
     return { supported: false, diagnostic: 'Unknown access mode is unsupported' }
   }
-  const backend = PINNED_LOCAL_BACKEND[platform]
-  if (policy.accessMode === 'read-only') {
-    if (backend?.enforcement === 'partial') {
-      return {
-        supported: false,
-        diagnostic: `Pinned ${backend.runner} enforcement is partial, so read-only execution is unsupported. This adapter will not weaken ACLs.`,
-      }
-    }
-    return {
-      supported: false,
-      diagnostic: 'Read-only execution is unsupported until state-only readiness is verified.',
-    }
-  }
-  if (policy.requireFull && backend?.enforcement === 'partial') {
-    return {
-      supported: false,
-      diagnostic: `Pinned ${backend.runner} enforcement is partial, so full execution is unsupported. This adapter will not weaken ACLs.`,
-    }
+  if (policy.requireFull) {
+    return { supported: false, diagnostic: 'Full isolation is no longer supported; the whole-range boundary was removed' }
   }
   return { supported: true, diagnostic: null }
 }
 
 export function assertExecutionPolicySupported(
   spec: { sandbox?: RunSandboxSpec },
-  platform: NodeJS.Platform = process.platform,
 ): void {
-  const requested = requestedPolicy(spec.sandbox)
-  if (!requested.needsFull) return
+  const requested = requestedPolicy(spec)
+  if (!requested.requireFull) return
   const support = nativeExecutionPolicySupport({
-    accessMode: requested.readOnly ? 'read-only' : 'workspace-write',
+    accessMode: requested.accessMode,
     requireFull: requested.requireFull,
-  }, platform)
+  })
   if (!support.supported) {
     throw new ExecutionPolicyError(support.diagnostic ?? 'Execution policy is unsupported')
   }
 }
 
-function boundaryModeOf(sandbox: RunSandboxSpec | undefined): RunBoundaryMode {
-  const boundary = sandbox?.boundaryMode ?? DEFAULT_RUN_BOUNDARY_MODE
-  if (boundary !== 'whole-range' && boundary !== 'native-tools') {
+/**
+ * The pinned command defaults to native-tools; an explicit custom command is
+ * trusted custom transport. A `whole-range` request is refused — that outer
+ * restricted-token boundary was removed.
+ */
+function boundaryModeOf(spec: { command?: readonly string[]; sandbox?: RunSandboxSpec }): RunBoundaryMode {
+  const boundary = spec.sandbox?.boundaryMode ?? (spec.command === undefined ? DEFAULT_RUN_BOUNDARY_MODE : 'trusted-host')
+  if (boundary === 'whole-range') {
+    throw new ExecutionPolicyError('The whole-range boundary was removed; use native-tools')
+  }
+  if (boundary !== 'native-tools' && boundary !== 'trusted-host') {
     throw new ExecutionPolicyError('Unknown boundaryMode is unsupported')
   }
   return boundary
 }
 
 /**
- * native-tools is only the pinned dsh command, workspace-write, and a trusted
- * host. Read-only, full isolation, and a caller-supplied command are refused
- * before readiness or spawn. whole-range is unchanged.
+ * native-tools is only the pinned dsh command and workspace-write file
+ * effects on a trusted host. Full isolation and a caller-supplied command
+ * under that boundary are refused before readiness or spawn. A custom
+ * command is trusted transport and skips these checks.
  */
 export function assertNativeToolsBoundary(spec: {
   command?: readonly string[]
   sandbox?: RunSandboxSpec
 }): void {
-  if (boundaryModeOf(spec.sandbox) !== 'native-tools') return
+  const boundary = boundaryModeOf(spec)
+  if (boundary === 'trusted-host') {
+    if (spec.command === undefined) {
+      throw new ExecutionPolicyError('The trusted-host boundary requires a custom command')
+    }
+    return
+  }
   if (spec.command !== undefined) {
     throw new ExecutionPolicyError('native-tools refuses a custom command')
   }
-  const requested = requestedPolicy(spec.sandbox)
-  if (requested.readOnly || requested.requireFull || requested.mode !== 'workspace-write' || requested.accessMode !== 'workspace-write') {
+  const requested = requestedPolicy(spec)
+  if (requested.requireFull || requested.mode !== 'workspace-write') {
     throw new ExecutionPolicyError('native-tools accepts only workspace-write without full isolation')
   }
 }
 
-function requestedPolicy(sandbox: RunSandboxSpec | undefined): {
+function requestedPolicy(spec: { command?: readonly string[]; sandbox?: RunSandboxSpec }): {
   mode: RunSandboxMode
   boundaryMode: RunBoundaryMode
   accessMode: 'read-only' | 'workspace-write'
   requireFull: boolean
-  readOnly: boolean
-  needsFull: boolean
 } {
-  const mode = sandbox?.mode ?? DEFAULT_RUN_SANDBOX_MODE
-  const accessMode = sandbox?.accessMode ?? 'workspace-write'
-  const requireFull = sandbox?.requireFull === true
-  const readOnly = accessMode === 'read-only' || mode === 'read-only'
   return {
-    mode,
-    boundaryMode: boundaryModeOf(sandbox),
-    accessMode,
-    requireFull,
-    readOnly,
-    needsFull: readOnly || requireFull,
+    mode: spec.sandbox?.mode ?? DEFAULT_RUN_SANDBOX_MODE,
+    boundaryMode: boundaryModeOf(spec),
+    accessMode: spec.sandbox?.accessMode ?? 'workspace-write',
+    requireFull: spec.sandbox?.requireFull === true,
   }
 }
 
@@ -269,8 +260,6 @@ export interface ResolvedRunGrant {
   workspaceRoot: string
   mode: RunSandboxMode
   boundaryMode: RunBoundaryMode
-  accessMode: 'read-only' | 'workspace-write'
-  requireFull: boolean
   /** True when the caller named `sandbox.workspaceRoot`. */
   explicit: boolean
   /** Validated `execution/<runId>/tmp` when the caller named `tempRoot`. */
@@ -320,28 +309,27 @@ export async function assertSiblingTemp(workspaceRoot: string, tempRoot: string)
 export async function resolveRunGrant(spec: {
   cwd: string
   dshHome: string
+  command?: readonly string[]
   sandbox?: RunSandboxSpec
 }): Promise<ResolvedRunGrant> {
-  assertNativeToolsBoundary({ sandbox: spec.sandbox })
+  assertNativeToolsBoundary(spec)
   const cwd = resolve(spec.cwd)
   const home = resolve(spec.dshHome)
   const legacyTmp = privateTmpPath(home)
-  const requested = requestedPolicy(spec.sandbox)
+  const requested = requestedPolicy(spec)
   const explicitRoot = spec.sandbox?.workspaceRoot
   const explicitTemp = spec.sandbox?.tempRoot
   if (explicitTemp !== undefined && explicitRoot === undefined) {
     throw new ExecutionPolicyError('tempRoot requires an explicit workspaceRoot')
   }
   if (explicitRoot === undefined) {
-    if (requested.readOnly || requested.requireFull) {
+    if (requested.requireFull) {
       throw new ExecutionPolicyError('This execution policy requires an explicit workspaceRoot')
     }
     return {
       workspaceRoot: assertGrantableRoot(runSandboxRoot(cwd, home)),
       mode: requested.mode,
       boundaryMode: requested.boundaryMode,
-      accessMode: requested.accessMode,
-      requireFull: requested.requireFull,
       explicit: false,
     }
   }
@@ -353,9 +341,7 @@ export async function resolveRunGrant(spec: {
   }
   await assertRealDirectory(granted)
   const separateTemp = explicitTemp === undefined ? undefined : await assertSiblingTemp(granted, explicitTemp)
-  const required = separateTemp === undefined
-    ? (requested.readOnly ? [home, legacyTmp] : [cwd, home, legacyTmp])
-    : [cwd, home]
+  const required = separateTemp === undefined ? [cwd, home, legacyTmp] : [cwd, home]
   for (const path of required) {
     if (!isInside(resolve(path), granted)) {
       throw new ExecutionPolicyError('Explicit workspaceRoot must contain the Run workspace and home')
@@ -370,42 +356,15 @@ export async function resolveRunGrant(spec: {
     )
   }
   await assertInsideRealTree(home, granted)
-  if (separateTemp !== undefined || !requested.readOnly) await assertInsideRealTree(cwd, granted)
+  await assertInsideRealTree(cwd, granted)
   if (separateTemp === undefined && await existsDirectory(legacyTmp)) await assertInsideRealTree(legacyTmp, granted)
   return {
     workspaceRoot: granted,
     mode: requested.mode,
     boundaryMode: requested.boundaryMode,
-    accessMode: requested.accessMode,
-    requireFull: requested.requireFull,
     explicit: true,
     ...(separateTemp === undefined ? {} : { tempRoot: separateTemp }),
   }
-}
-
-/**
- * Confine, then refuse a partial or unknown wrap when the run asked for
- * read-only or full isolation. Unsupported pinned backends fail before the
- * provider is asked, so Windows does not materialize an ACL for those policies.
- */
-export async function gateConfinedWrap(
-  request: { mode: RunSandboxMode; accessMode: 'read-only' | 'workspace-write'; requireFull: boolean },
-  argv: readonly string[],
-  policy: SandboxPolicy,
-  confine: (argv: readonly string[], policy: SandboxPolicy) => Promise<ConfinedArgv>,
-  platform: NodeJS.Platform = process.platform,
-): Promise<ConfinedArgv> {
-  assertExecutionPolicySupported({ sandbox: request }, platform)
-  const wrap = await confine(argv, policy)
-  const needsFull = request.accessMode === 'read-only' || request.mode === 'read-only' || request.requireFull
-  if (needsFull && wrap.enforcement !== 'full') {
-    throw new ExecutionPolicyError(
-      wrap.enforcement === 'partial'
-        ? 'Partial sandbox enforcement cannot satisfy read-only or full isolation'
-        : 'Unknown sandbox enforcement cannot satisfy read-only or full isolation',
-    )
-  }
-  return wrap
 }
 
 /** Stable readiness identity and receipt key for one sandbox request. */
@@ -532,26 +491,7 @@ export async function privateRunEnv(spec: {
   }
 }
 
-/** The confined policy for one Run's harness range. */
-export function runSandboxPolicy(mode: RunSandboxMode, workspaceRoot: string): SandboxPolicy {
-  // `confine()` carries no session identity: Lachesis is not a dsh-session
-  // caller, so the windows-acl rung owns one private temp directory for this
-  // single invocation and removes it itself.
-  return { mode, workspaceRoot: assertGrantableRoot(workspaceRoot) }
-}
-
-/** The reportable facts of one successful outer wrap. */
-export function sandboxFacts(mode: RunSandboxMode, wrap: ConfinedArgv, workspaceRoot: string): RunSandboxFacts {
-  return {
-    boundaryMode: 'whole-range',
-    mode,
-    workspaceRoot,
-    enforcement: wrap.enforcement,
-    denialSignatures: [...wrap.denialSignatures],
-  }
-}
-
-/** Trusted-host facts. Tool enforcement is the pinned backend, not the harness. */
+/** native-tools facts. Tool enforcement is the pinned backend, not the harness. */
 export function nativeToolsFacts(mode: RunSandboxMode, workspaceRoot: string, platform: NodeJS.Platform = process.platform,
   toolWorkspaceRoot?: string, tempRoot?: string): RunSandboxFacts {
   return {
@@ -564,47 +504,4 @@ export function nativeToolsFacts(mode: RunSandboxMode, workspaceRoot: string, pl
     toolEnforcement: PINNED_LOCAL_BACKEND[platform]?.enforcement ?? 'probed',
     denialSignatures: [],
   }
-}
-
-/**
- * Classify a settled harness range against the wrap that confined it, using
- * that backend's own denial dialect and runner-failure rules.
- *
- * Runner failure is checked FIRST and is mutually exclusive with a denial: a
- * runner that refused its profile never executed the harness, so reporting that
- * as "confinement worked" would invert the evidence. Exit status alone is never
- * treated as proof either way.
- */
-export function classifySandboxOutcome(
-  facts: RunSandboxFacts,
-  exitCode: number | null,
-  stderr: string,
-  runnerFailureRules: readonly RunnerFailureRule[],
-): RunSandboxVerdict | undefined {
-  // native-tools has no outer denial dialect. Tool denials are not harness confinement.
-  if (facts.boundaryMode === 'native-tools' || facts.boundaryMode === 'trusted-host') return undefined
-  if (facts.denialSignatures.length === 0 && runnerFailureRules.length === 0) return undefined
-  const runner = classifyRunnerFailure(exitCode, stderr, runnerFailureRules)
-  if (runner !== undefined) {
-    return verdict(facts, { denied: false, runnerFailed: true, detail: runner.detail })
-  }
-  if (matchesSignature(exitCode, stderr, facts.denialSignatures)) {
-    return verdict(facts, { denied: true, runnerFailed: false, detail: firstMatchingLine(stderr, facts.denialSignatures) })
-  }
-  return undefined
-}
-
-function verdict(
-  facts: { mode: RunSandboxMode; enforcement: 'full' | 'partial' },
-  outcome: { denied: boolean; runnerFailed: boolean; detail: string | null },
-): RunSandboxVerdict {
-  return { mode: facts.mode, enforcement: facts.enforcement, ...outcome }
-}
-
-function firstMatchingLine(stderr: string, signatures: readonly string[]): string | null {
-  for (const line of stderr.split(/\r?\n/)) {
-    const lowered = line.toLowerCase()
-    if (signatures.some((signature) => lowered.includes(signature.toLowerCase()))) return line.trim().slice(0, 500)
-  }
-  return null
 }

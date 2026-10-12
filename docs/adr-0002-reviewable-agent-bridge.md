@@ -68,7 +68,10 @@ Lachesis 只产出冻结交付：Git 项目为相对 base revision 的 patch 与
 
 ### 8. 收缩
 
-- 删除 DSH「外层受限令牌包住整个进程范围」的路径及相关预检；保留 DSH 自带的工具沙箱。
+- 删除 DSH「外层受限令牌包住整个进程范围」（whole-range）的路径及相关预检；DSH 一律使用 native-tools（自带的 workspace-write 工具沙箱）。历史 Run 记录中的 `whole-range` 仍可读取显示。
+- 删除工单的 `isolationRequirement: full`：已无执行器能提供。仍以 `full` 存储的未结工单不再派发，提示取消或重建。
+- `accessMode: read-only` 保留为规则护栏，适用所有执行器：权限规则拒绝写类工具请求；只读 Run 的交付若含文件改动则不能发布，Run 失败。shell 写入不被拦截，但进不了交付。
+- Profile 配置不再有 `boundaryMode`，迁移时从现有 Profile 移除，修订历史保留原值。
 - 保留 Windows Job 进程范围管理与退出确认：它是生命周期与回收机制，不是安全边界。
 
 ## 保持的不变量

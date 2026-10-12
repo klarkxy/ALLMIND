@@ -294,7 +294,8 @@ export interface CreateIssueInput {
   readOnlyPaths?: string[]
   accessMode?: AccessMode
   attendance?: AttendanceMode
-  isolationRequirement?: 'trusted-host' | 'full'
+  /** `full` was removed; stored historical issues keep it readable. */
+  isolationRequirement?: 'trusted-host'
   /** Absolute paths resolved and canonicalized by the application layer. */
   references?: string[]
   attachments?: IssueAttachmentInput[]
@@ -373,7 +374,8 @@ export interface UpdateIssuePlanInput {
   readOnlyPaths?: string[]
   accessMode?: AccessMode
   attendance?: AttendanceMode
-  isolationRequirement?: 'trusted-host' | 'full'
+  /** `full` was removed; stored historical issues keep it readable. */
+  isolationRequirement?: 'trusted-host'
 }
 
 /** An unfinished artifact. It cannot be accepted or applied as a Delivery. */

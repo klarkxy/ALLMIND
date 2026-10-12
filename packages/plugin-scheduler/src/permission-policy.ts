@@ -19,6 +19,8 @@ export interface PermissionRuleContext {
   /** Paths a command must never name (project target, service data dir). */
   protectedRoots: string[]
   attendance: 'manual' | 'bounded-unattended'
+  /** A read-only ticket denies write tool requests regardless of roots. */
+  readOnly: boolean
 }
 
 export interface PermissionRuleDecision {
@@ -148,6 +150,7 @@ export async function decidePermission(
   if (kind === 'think' || kind === 'switch_mode') return { decision: 'allow', reason: `${kind} touches no files` }
 
   if (kind === 'edit' || kind === 'delete' || kind === 'move') {
+    if (ctx.readOnly) return { decision: 'deny', reason: 'read-only ticket' }
     const locations = request.locations ?? []
     if (locations.length === 0) return undecidable(`${kind} without locations cannot be scoped`)
     for (const location of locations) {

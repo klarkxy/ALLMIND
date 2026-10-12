@@ -7,7 +7,6 @@ import type {
   StopReason,
 } from '@agentclientprotocol/sdk'
 import type { SubprocessHandle, SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
-import type { RunnerFailureRule } from '@deepseek-ai/dsh-sandbox'
 import {
   ACP_MODEL_CONFIG_ID,
   ACP_REASONING_CONFIG_ID,
@@ -22,12 +21,11 @@ import {
   type RunHandle,
   type RunOutcome,
   type RunSandboxFacts,
-  type RunSandboxVerdict,
   type RunSpec,
   type RunState,
 } from './types.ts'
 import { EventHub } from './events.ts'
-import { classifyRuntimeEnvironmentError, classifySandboxVerdict, RangeExitUnconfirmedError, RuntimeEnvironmentError } from './errors.ts'
+import { classifyRuntimeEnvironmentError, RangeExitUnconfirmedError, RuntimeEnvironmentError } from './errors.ts'
 import { redactText } from './redaction.ts'
 import { assertAbsoluteDirectory, assertIsolatedDshHome } from './paths.ts'
 import { connectAcpClient, methods, PROTOCOL_VERSION, type AcpAgent } from './acp.ts'
@@ -37,15 +35,9 @@ import {
   assertExecutionPolicySupported,
   assertNativeToolsBoundary,
   assertPinnedWorkspaceRoot,
-  classifySandboxOutcome,
-  gateConfinedWrap,
-  mapAgentlessWindowsTemp,
   nativeToolsFacts,
   privateRunEnv,
   resolveRunGrant,
-  runSandboxPolicy,
-  sandboxFacts,
-  type ResolvedRunGrant,
 } from './sandbox.ts'
 import { defaultAcpCommand, resolveArgv } from './command.ts'
 import { withDeadline } from './deadline.ts'
@@ -102,8 +94,6 @@ export class AcpRun implements RunHandle {
   private failure: string | undefined
   private stderrOffset = 0
   private sandboxFacts: RunSandboxFacts | undefined
-  private sandboxRules: readonly RunnerFailureRule[] = []
-  private sandboxViolation: RunSandboxVerdict | undefined
   /** Set only when the runner itself failed, so the service can block the host. */
   private environmentFault: RuntimeEnvironmentError | undefined
 
@@ -156,12 +146,12 @@ export class AcpRun implements RunHandle {
   private async activateOnce(): Promise<void> {
     const cwd = assertAbsoluteDirectory('cwd', this.spec.cwd)
     const dshHome = assertIsolatedDshHome(this.spec.dshHome)
-    // Refuse native-tools read-only, full, and custom commands before any
-    // directory create, readiness, wrap, or spawn. whole-range is unchanged.
+    // Refuse full isolation and incompatible boundary requests before any
+    // directory create, readiness, or spawn.
     assertNativeToolsBoundary(this.spec)
     assertExecutionPolicySupported(this.spec)
     assertPinnedWorkspaceRoot(this.spec)
-    const grant = await resolveRunGrant({ cwd, dshHome, sandbox: this.spec.sandbox })
+    const grant = await resolveRunGrant({ cwd, dshHome, command: this.spec.command, sandbox: this.spec.sandbox })
     // Private env is applied after the caller env, so native-tools can pin
     // DSH_PERMISSION_MODE and the caller cannot widen it.
     const childEnv = stripWorkerCredentialEnv({
@@ -177,10 +167,21 @@ export class AcpRun implements RunHandle {
     const resolved = await withDeadline('ACP executable resolution', this.options.startupTimeoutMs ?? 120_000,
       () => resolveArgv(subprocess, this.spec.command ?? defaultAcpCommand(), childEnv), this.lifetime.signal)
     this.lifetime.signal.throwIfAborted()
-    const argv = await this.confineArgv(resolved, grant)
+    // No outer wrap: native-tools keeps the pinned argv under the same native
+    // Job host, and a custom command is trusted transport. Facts record which.
+    this.sandboxFacts = grant.boundaryMode === 'native-tools'
+      ? nativeToolsFacts(grant.mode, grant.workspaceRoot, process.platform, this.spec.cwd, grant.tempRoot)
+      : {
+        boundaryMode: 'trusted-host',
+        mode: grant.mode,
+        workspaceRoot: grant.workspaceRoot,
+        harnessEnforcement: 'trusted-host',
+        toolEnforcement: 'unknown',
+        denialSignatures: [],
+      }
     const graceMs = this.options.graceMs ?? DEFAULT_GRACE_MS
     const child = this.options.host.spawn({
-      argv,
+      argv: resolved,
       cwd,
       graceMs,
       stdio: {
@@ -197,8 +198,7 @@ export class AcpRun implements RunHandle {
       stderrDisposition: 'collect',
       stdoutDisposition: 'pipe',
       stdinDisposition: 'pipe',
-      // `confineArgv` ran without throwing, so the wrap is always present here.
-      sandbox: this.sandboxFacts!,
+      sandbox: this.sandboxFacts,
     }
     this.attachStderrPoll(child)
     void child.done.then(
@@ -292,59 +292,6 @@ export class AcpRun implements RunHandle {
       await this.teardown()
     }
     if (closeError) throw closeError
-  }
-
-  /**
-   * whole-range confines the harness before spawn. native-tools skips only that
-   * outer confine and returns the pinned argv to the same native Job host.
-   * A confine failure is not retried on the other boundary.
-   */
-  private async confineArgv(argv: readonly string[], grant: ResolvedRunGrant): Promise<readonly string[]> {
-    if (grant.boundaryMode === 'native-tools') {
-      this.sandboxFacts = nativeToolsFacts(grant.mode, grant.workspaceRoot, process.platform, this.spec.cwd, grant.tempRoot)
-      this.sandboxRules = []
-      return argv
-    }
-    const policy = runSandboxPolicy(grant.mode, grant.workspaceRoot)
-    const wrap = await withDeadline('sandbox confinement wrap', this.options.startupTimeoutMs ?? 120_000,
-      (signal) => gateConfinedWrap(grant, argv, policy,
-        (wrapped, confined) => this.options.host.confine(wrapped, confined, signal)), this.lifetime.signal)
-    this.sandboxFacts = sandboxFacts(grant.mode, wrap, policy.workspaceRoot)
-    this.sandboxRules = wrap.runnerFailureRules
-    if (grant.tempRoot === undefined || process.platform !== 'win32') return wrap.argv
-    return mapAgentlessWindowsTemp(wrap.argv, policy, grant.tempRoot)
-  }
-
-  /**
-   * A range that confinement stopped must never be reported as an ordinary
-   * exit, so the settled stderr is classified against this wrap's own dialect
-   * and the verdict is published before `process_exit`.
-   */
-  private classifySandbox(child: SubprocessHandle): void {
-    const facts = this.sandboxFacts
-    if (facts === undefined || this.sandboxViolation !== undefined) return
-    const reader = child.collected.stderr
-    let stderr = ''
-    try {
-      stderr = reader?.readFrom(0).text ?? ''
-    } catch {
-      return
-    }
-    const verdict = classifySandboxOutcome(facts, this.processOutcome?.exitCode ?? null, stderr, this.sandboxRules)
-    if (verdict === undefined) return
-    this.sandboxViolation = verdict
-    const cause = verdict.runnerFailed ? 'sandbox runner failed' : 'sandbox denied a file operation'
-    // A denied range is a Run failure, not a host fault, so only runner failure
-    // may block the project environment.
-    const environment = classifySandboxVerdict(verdict)
-    // Confinement stopping the range is the cause; a transport error seen first
-    // is only its symptom, so the diagnosis leads and the symptom is kept.
-    const diagnosis = environment?.message
-      ?? `ACP Run violated its ${facts.mode} sandbox: ${cause}${verdict.detail ? `: ${verdict.detail}` : ''}`
-    this.failure = this.failure === undefined ? diagnosis : `${diagnosis} (${this.failure})`
-    this.setState('failed')
-    this.hub.emit({ type: 'sandbox_violation', verdict })
-    if (environment !== null) this.environmentFault = environment
   }
 
   private async sendLocked(text: string): Promise<PromptReceipt> {
@@ -537,11 +484,10 @@ export class AcpRun implements RunHandle {
         this.failure ??= errorMessage(error)
         this.setState('failed')
       }
-      // The range is settled, so its exit facts and drained stderr are both
-      // readable now. Await the recorded outcome rather than trusting that the
-      // `child.done` observer has already run.
+      // The range is settled, so its exit facts are readable now. Await the
+      // recorded outcome rather than trusting that the `child.done` observer
+      // has already run.
       this.processOutcome ??= await child.done.catch(() => this.processOutcome)
-      this.classifySandbox(child)
     }
     this.rangeExited = rangeExited
     const outcome = this.processOutcome
@@ -562,7 +508,6 @@ export class AcpRun implements RunHandle {
       signal: outcome?.signal ?? null,
       rangeExited,
       error: this.failure,
-      ...this.sandboxViolation === undefined ? {} : { sandboxViolation: this.sandboxViolation },
     })
     if (disposalError) throw disposalError
   }

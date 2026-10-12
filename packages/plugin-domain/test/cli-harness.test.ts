@@ -26,15 +26,17 @@ test('every built-in CLI dispatches with frozen defaults and its own capacity id
   }
 })
 
-test('unsupported CLI policies remain queued while a compatible issue can run', (t) => {
+test('a read-only CLI issue runs trusted-host while an incompatible attendance stays queued', (t) => {
   const { domain } = openTemp(t)
   const project = domain.createProject(operator, projectInput())
   const profile = domain.createProfile(operator, { ...profileInput(), harnessId: 'codex-cli', modelId: '', configJson: '{}' })
-  for (const policy of [{ accessMode: 'read-only' as const }, { isolationRequirement: 'full' as const }]) {
-    const input = { ...issueInput(project.id, profile.id, 'Unsupported'), ...policy }
-    const issue = domain.createIssue(operator, input, idem(input))
-    assert.equal(domain.getDispatchDecision(issue.id).reason, 'profile_unavailable')
-  }
+  // Read-only is a rule-level guard, so a CLI profile can dispatch it.
+  const readOnly = { ...issueInput(project.id, profile.id, 'Inspect'), accessMode: 'read-only' as const, attendance: 'bounded-unattended' as const }
+  const readOnlyIssue = domain.createIssue(operator, readOnly, idem(readOnly))
+  const claim = domain.claimNextReadyIssue(workerA)!
+  assert.equal(claim.issue.id, readOnlyIssue.id)
+  assert.equal(claim.run.executionSnapshot!.boundaryMode, 'trusted-host')
+  assert.equal(claim.run.executionSnapshot!.accessMode, 'read-only')
   const agy = domain.createProfile(operator, { ...profileInput(), harnessId: 'antigravity-cli', modelId: '', configJson: '{}' })
   const manual = issueInput(project.id, agy.id, 'Manual')
   const manualIssue = domain.createIssue(operator, manual, idem(manual))

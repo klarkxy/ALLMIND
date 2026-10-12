@@ -143,7 +143,7 @@ test('classifier follows error causes but does not turn provider or command erro
   assert.equal(classifyRuntimeEnvironmentError(new Error('HTTP 429 provider busy')), null)
   assert.equal(classifyRuntimeEnvironmentError(new Error('test assertion failed')), null)
   assert.equal(classifyRuntimeEnvironmentError(new Error('startup', { cause: new Error('SetNamedSecurityInfoW failed with Win32 5') }))?.code, 'sandbox_write_grant_failed')
-  assert.equal(classifyRuntimeEnvironmentError(new ExecutionPolicyError('Pinned windows-acl enforcement is partial, so read-only execution is unsupported.')), null)
+  assert.equal(classifyRuntimeEnvironmentError(new ExecutionPolicyError('Full isolation is no longer supported; the whole-range boundary was removed')), null)
 })
 
 test('successful readiness is consumed once and invalidated by config changes, without duplicate probes', async (t) => {
@@ -212,24 +212,22 @@ test('a configuration change during the probe is rejected', async (t) => {
   assert.match(result.diagnostic!, /changed during tool preflight/)
 })
 
-test('unsupported read-only or full readiness does not compose tools', async () => {
-  const policies = [
-    { accessMode: 'read-only' as const, requireFull: false },
-    { accessMode: 'workspace-write' as const, requireFull: true },
-  ]
-  for (const sandbox of policies) {
-    if (nativeExecutionPolicySupport(sandbox).supported) continue
-    let invoked = false
-    await assert.rejects(() => checkToolReadiness({
-      cwd: join(homedir(), 'unused-cwd'),
-      dshHome: join(homedir(), 'unused-home'),
-      sandbox,
-    }, 1_000, async () => {
-      invoked = true
-      throw new Error('factory')
-    }), ExecutionPolicyError)
-    assert.equal(invoked, false)
-  }
+test('unsupported full isolation does not compose tools, while read-only reaches the probe', async () => {
+  const refused = { accessMode: 'workspace-write' as const, requireFull: true }
+  assert.equal(nativeExecutionPolicySupport(refused).supported, false)
+  let invoked = false
+  await assert.rejects(() => checkToolReadiness({
+    cwd: join(homedir(), 'unused-cwd'),
+    dshHome: join(homedir(), 'unused-home'),
+    sandbox: refused,
+  }, 1_000, async () => {
+    invoked = true
+    throw new Error('factory')
+  }), ExecutionPolicyError)
+  assert.equal(invoked, false)
+  // Read-only is a rule-level guard, so the readiness path accepts it.
+  const readOnly = { accessMode: 'read-only' as const, requireFull: false }
+  assert.equal(nativeExecutionPolicySupport(readOnly).supported, true)
 })
 
 test('readiness identity, cache, and shell follow the explicit root and private env', async (t) => {
@@ -281,7 +279,8 @@ test('readiness identity, cache, and shell follow the explicit root and private 
   assert.equal(seen?.env?.TEMP, seen?.env?.TMP)
   assert.equal(seen?.env?.TMPDIR, seen?.env?.TMP)
   assert.equal(seen?.dshEnv?.DSH_HOME, spec.dshHome)
-  assert.equal(seen?.sandboxPolicy?.workspaceRoot, root)
+  // native-tools confines the tool sandbox to the session cwd, not the box.
+  assert.equal(seen?.sandboxPolicy?.workspaceRoot, spec.cwd)
   assert.notEqual(seen?.env?.HOME?.toLowerCase(), homedir().toLowerCase())
   await (await runtime.start(runSpec)).close()
   assert.equal(commands, 2, 'the same sandbox policy reuses the fresh proof')

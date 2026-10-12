@@ -2,9 +2,9 @@ export { createDshAcpExecutor, DshAcpRuntime } from './executor.ts'
 export { LocalHarnessRuntime } from './cli/runtime.ts'
 export { LachesisHarnessDsh, type Config as LachesisHarnessDshConfig } from './plugin.ts'
 export { RangeExitUnconfirmedError } from './errors.ts'
-export { ExecutionPolicyError, RuntimeEnvironmentError, classifyRuntimeEnvironmentError, classifySandboxVerdict } from './errors.ts'
+export { ExecutionPolicyError, RuntimeEnvironmentError, classifyRuntimeEnvironmentError } from './errors.ts'
 export { disposeAcpChild, isManagedTerminationOutcome, SubprocessHost } from './subprocess.ts'
-export { assertGrantableRoot, classifySandboxOutcome, runSandboxPolicy, runSandboxRoot } from './sandbox.ts'
+export { assertGrantableRoot, runSandboxRoot } from './sandbox.ts'
 export { acpModelOptionValue } from './types.ts'
 export {
   ACP_MODEL_CONFIG_ID,
@@ -35,7 +35,6 @@ export type {
   RunSandboxFacts,
   RunSandboxMode,
   RunSandboxSpec,
-  RunSandboxVerdict,
   RunSpec,
   RunState,
   RuntimeReadiness,

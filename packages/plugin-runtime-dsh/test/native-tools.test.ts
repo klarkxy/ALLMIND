@@ -54,15 +54,15 @@ function nativeSandbox(layout: { box: string; tmp: string }, extra: Record<strin
   }
 }
 
-test('native-tools refuses read-only, full, and a custom command before readiness or spawn', async (t) => {
+test('native-tools refuses full isolation and a custom command before readiness or spawn', async (t) => {
   const layout = await makeBoxLayout('lachesis-native-refuse-')
   t.after(layout.cleanup)
   const runtime = new DshAcpRuntime({ bindProcessExit: false })
   t.after(() => runtime.closeAll())
   const refused = [
-    nativeSandbox(layout, { accessMode: 'read-only', requireFull: false }),
     nativeSandbox(layout, { accessMode: 'workspace-write', requireFull: true }),
     nativeSandbox(layout, { mode: 'read-only', accessMode: 'workspace-write', requireFull: false }),
+    { ...nativeSandbox(layout), boundaryMode: 'whole-range' as const },
   ]
   for (const sandbox of refused) {
     let invoked = false
@@ -88,7 +88,6 @@ test('native-tools refuses read-only, full, and a custom command before readines
     }, {
       host: {
         subprocess: {},
-        confine: async () => { throw new Error('confine') },
         spawn: () => { spawns += 1; throw new Error('spawned') },
       } as never,
       onClosed: () => {},
@@ -96,6 +95,20 @@ test('native-tools refuses read-only, full, and a custom command before readines
     await assert.rejects(() => run.activate(), ExecutionPolicyError)
     assert.equal(spawns, 0)
   }
+
+  // Read-only is now a rule-level guard: the sandbox spec is accepted and the
+  // tool probe composes normally.
+  let invoked = false
+  const readOnlyResult = await checkToolReadiness({
+    cwd: layout.cwd,
+    dshHome: layout.home,
+    sandbox: nativeSandbox(layout, { accessMode: 'read-only', requireFull: false }),
+  }, 1_000, async () => {
+    invoked = true
+    throw new Error('stop before real tools')
+  })
+  assert.equal(invoked, true)
+  assert.equal(readOnlyResult.ready, false)
 
   let customSpawns = 0
   const custom = new AcpRun({
@@ -108,7 +121,6 @@ test('native-tools refuses read-only, full, and a custom command before readines
   }, {
     host: {
       subprocess: {},
-      confine: async () => { throw new Error('confine') },
       spawn: () => { customSpawns += 1; throw new Error('spawned') },
     } as never,
     onClosed: () => {},
@@ -127,59 +139,19 @@ test('native-tools refuses read-only, full, and a custom command before readines
   }, /custom command/)
 })
 
-test('whole-range still confines, and a confine failure does not spawn or switch boundary', async (t) => {
-  const layout = await makeBoxLayout('lachesis-native-keep-whole-')
+test('a custom command is trusted transport and spawns unwrapped without a mode pin', async (t) => {
+  const layout = await makeBoxLayout('lachesis-trusted-facts-')
   t.after(layout.cleanup)
-  let confined = 0
   let spawns = 0
-  const whole = new AcpRun({
+  const command = fixtureCommand()
+  const run = new AcpRun({
     cwd: layout.cwd,
     dshHome: layout.home,
     provider: 'p',
     model: 'm',
-    command: fixtureCommand(),
+    command,
     sandbox: {
       mode: 'workspace-write',
-      workspaceRoot: layout.box,
-      accessMode: 'workspace-write',
-      requireFull: false,
-      boundaryMode: 'whole-range',
-    },
-  }, {
-    host: {
-      subprocess: {},
-      confine: async (_argv: readonly string[], policy: { workspaceRoot: string }) => {
-        confined += 1
-        assert.equal(policy.workspaceRoot, resolve(layout.box))
-        return {
-          argv: ['wrapped', ..._argv],
-          enforcement: 'partial' as const,
-          denialSignatures: [],
-          runnerFailureRules: [],
-        }
-      },
-      spawn: (spec: { argv: readonly string[]; env?: NodeJS.ProcessEnv }) => {
-        spawns += 1
-        assert.equal(spec.argv[0], 'wrapped')
-        assert.equal(spec.env?.DSH_PERMISSION_MODE, undefined)
-        throw new Error('whole-spawn-stop')
-      },
-    } as never,
-    onClosed: () => {},
-  })
-  await assert.rejects(() => whole.activate(), /whole-spawn-stop/)
-  assert.equal(confined, 1)
-  assert.equal(spawns, 1)
-
-  confined = 0
-  spawns = 0
-  const failed = new AcpRun({
-    cwd: layout.cwd,
-    dshHome: layout.home,
-    provider: 'p',
-    model: 'm',
-    command: fixtureCommand(),
-    sandbox: {
       workspaceRoot: layout.box,
       tempRoot: layout.tmp,
       accessMode: 'workspace-write',
@@ -188,34 +160,33 @@ test('whole-range still confines, and a confine failure does not spawn or switch
   }, {
     host: {
       subprocess: {},
-      confine: async () => { confined += 1; throw new Error('confine-failed') },
-      spawn: () => { spawns += 1; throw new Error('spawned') },
+      spawn: (spec: { argv: readonly string[]; env?: NodeJS.ProcessEnv }) => {
+        spawns += 1
+        assert.deepEqual([...spec.argv].slice(0, command.length), command)
+        assert.equal(spec.env?.DSH_PERMISSION_MODE, undefined)
+        throw new Error('trusted-spawn-stop')
+      },
     } as never,
     onClosed: () => {},
   })
-  await assert.rejects(() => failed.activate(), /confine-failed/)
-  assert.equal(confined, 1)
-  assert.equal(spawns, 0)
+  await assert.rejects(() => run.activate(), /trusted-spawn-stop/)
+  assert.equal(spawns, 1)
 })
 
-test('native-tools cache identity follows boundaryMode and keeps the config digest', async (t) => {
+test('native-tools cache identity defaults to the native-tools boundary and keeps the config digest', async (t) => {
   const layout = await makeBoxLayout('lachesis-native-cache-')
   t.after(layout.cleanup)
-  const whole = {
+  const implicit = {
     workspaceRoot: layout.box,
     tempRoot: layout.tmp,
     accessMode: 'workspace-write' as const,
     requireFull: false,
   }
-  const native = { ...whole, boundaryMode: 'native-tools' as const }
-  assert.deepEqual(
-    sandboxCacheFingerprint(whole),
-    sandboxCacheFingerprint({ ...whole, boundaryMode: 'whole-range' }),
-  )
-  assert.notDeepEqual(sandboxCacheFingerprint(whole), sandboxCacheFingerprint(native))
+  const native = { ...implicit, boundaryMode: 'native-tools' as const }
+  assert.deepEqual(sandboxCacheFingerprint(implicit), sandboxCacheFingerprint(native))
   const spec = { cwd: layout.cwd, dshHome: layout.home }
-  assert.notEqual(
-    await readinessIdentity({ ...spec, sandbox: whole }),
+  assert.equal(
+    await readinessIdentity({ ...spec, sandbox: implicit }),
     await readinessIdentity({ ...spec, sandbox: native }),
   )
   const path = join(layout.home, 'cordis.patch.yml')
@@ -277,7 +248,6 @@ test('native-tools spawns the pinned command unwrapped under the native Job', { 
   const real = new SubprocessHost()
   await real.start()
   t.after(() => real.dispose())
-  let confineCalls = 0
   let spawned: { argv: readonly string[]; env?: NodeJS.ProcessEnv; cwd?: string } | undefined
   const sleeper = [
     "const { spawn } = require('node:child_process');",
@@ -305,10 +275,6 @@ test('native-tools spawns the pinned command unwrapped under the native Job', { 
   }, {
     host: {
       subprocess: real.subprocess,
-      confine: async () => {
-        confineCalls += 1
-        throw new Error('outer confine')
-      },
       spawn: (spec: { argv: readonly string[]; cwd: string; env?: NodeJS.ProcessEnv; graceMs: number; stdio: unknown }) => {
         spawned = spec
         return real.spawn({
@@ -338,7 +304,6 @@ test('native-tools spawns the pinned command unwrapped under the native Job', { 
     assert.equal(facts.toolEnforcement, process.platform === 'win32' ? 'partial' : facts.toolEnforcement)
     assert.equal('enforcement' in facts, false)
   }
-  assert.equal(confineCalls, 0)
   assert.ok(spawned)
   assert.deepEqual([...spawned.argv], defaultAcpCommand())
   assert.equal(spawned.argv.some((entry) => entry.includes('windows-acl')), false)

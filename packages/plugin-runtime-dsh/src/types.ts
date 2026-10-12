@@ -1,5 +1,5 @@
 import type { SessionConfigOption, SessionUpdate, StopReason } from '@agentclientprotocol/sdk'
-import type { SandboxEnforcement, SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 
 /** Locked dsh npm train this adapter was implemented against. */
 export const DSH_VERSION = '0.1.7-alpha.2'
@@ -50,19 +50,20 @@ export type PermissionMode = 'defer' | 'allow-once' | 'reject-once'
  */
 export type RunSandboxMode = Exclude<SandboxMode, 'danger-full-access'>
 
-/** Every whole-range harness uses this mode unless a caller asks for another. */
+/** Runs keep the workspace-write file-effect mode. */
 export const DEFAULT_RUN_SANDBOX_MODE: RunSandboxMode = 'workspace-write'
 
 /**
- * `whole-range` applies the outer local sandbox to the harness.
- * `native-tools` keeps the native Job and the pinned DSH workspace-write tools,
- * and does not apply that outer confine. Omitted means whole-range.
- * A failed Run never switches this choice.
+ * `native-tools` keeps the native Job and the pinned DSH workspace-write tools.
+ * `trusted-host` is a managed CLI or custom transport with no tool boundary.
+ * `whole-range` names the removed outer restricted-token confinement and is
+ * kept only so historical snapshots and facts remain readable; a new request
+ * for it is refused.
  */
 export type RunBoundaryMode = 'whole-range' | 'native-tools' | 'trusted-host'
 
-/** Outer confinement remains the default. `native-tools` is explicit. */
-export const DEFAULT_RUN_BOUNDARY_MODE: RunBoundaryMode = 'whole-range'
+/** Every pinned DSH Run uses the native-tools boundary. */
+export const DEFAULT_RUN_BOUNDARY_MODE: RunBoundaryMode = 'native-tools'
 
 /** How the caller asks for this Run's harness range to be bounded. */
 export interface RunSandboxSpec {
@@ -76,26 +77,30 @@ export interface RunSandboxSpec {
    * `workspaceRoot`. Omitted keeps the fixture temp beside the private home.
    */
   tempRoot?: string
+  /**
+   * Recorded intent only. `read-only` is enforced by permission rules and the
+   * delivery gate, not by the file-effect mode.
+   */
   accessMode?: 'read-only' | 'workspace-write'
+  /** Always refused: full isolation is no longer supported. */
   requireFull?: boolean
   /**
    * File-effect mode. Default {@link DEFAULT_RUN_SANDBOX_MODE}.
-   * Under `whole-range`, `read-only` denies writes outside the granted root.
-   * Under `native-tools`, only `workspace-write` is accepted; read-only and
-   * full are refused before readiness or spawn.
+   * `native-tools` accepts only `workspace-write`.
    */
   mode?: RunSandboxMode
-  /** Default {@link DEFAULT_RUN_BOUNDARY_MODE}. Never inferred from a failure. */
+  /** Default {@link DEFAULT_RUN_BOUNDARY_MODE}. `whole-range` is refused. */
   boundaryMode?: RunBoundaryMode
 }
 
 /**
- * Boundary evidence for one Run.
- * `whole-range` records the outer wrap. `native-tools` records a trusted-host
- * harness and a separate tool enforcement; it does not describe the harness
- * itself as a partial sandbox.
+ * Boundary evidence for one Run. `native-tools` records a trusted-host
+ * harness and a separate tool enforcement; `trusted-host` records a managed
+ * CLI or custom transport whose file permissions stay the harness's
+ * responsibility. Historical records may carry the removed `whole-range`
+ * shape; new Runs never produce it.
  */
-export type RunSandboxFacts = WholeRangeSandboxFacts | NativeToolsSandboxFacts | TrustedHostSandboxFacts
+export type RunSandboxFacts = NativeToolsSandboxFacts | TrustedHostSandboxFacts
 
 /** A managed CLI process range; file permissions remain the CLI's responsibility. */
 export interface TrustedHostSandboxFacts {
@@ -104,17 +109,6 @@ export interface TrustedHostSandboxFacts {
   workspaceRoot: string
   harnessEnforcement: 'trusted-host'
   toolEnforcement: 'unknown'
-  denialSignatures: readonly string[]
-}
-
-/** Outer wrap facts. `boundaryMode` is omitted by older readers' fixtures. */
-export interface WholeRangeSandboxFacts {
-  boundaryMode?: 'whole-range'
-  mode: RunSandboxMode
-  /** The single writable root the outer wrap granted the harness. */
-  workspaceRoot: string
-  enforcement: SandboxEnforcement
-  /** The backend's own denial dialect; empty when the backend names none. */
   denialSignatures: readonly string[]
 }
 
@@ -132,18 +126,6 @@ export interface NativeToolsSandboxFacts {
   /** Pinned tool backend. `partial` on win32. This is not harness confinement. */
   toolEnforcement: 'full' | 'partial' | 'probed'
   denialSignatures: readonly string[]
-}
-
-/** A settled harness range that confinement stopped, or could not confine. */
-export interface RunSandboxVerdict {
-  mode: RunSandboxMode
-  enforcement: SandboxEnforcement
-  /** Confinement worked and denied a file effect. */
-  denied: boolean
-  /** The runner failed before the harness could execute at all. */
-  runnerFailed: boolean
-  /** The matching stderr line, when one identified the cause. */
-  detail: string | null
 }
 
 export interface PermissionOption {
@@ -168,8 +150,8 @@ export interface ProcessFacts {
   stdoutDisposition: 'pipe'
   stdinDisposition: 'pipe'
   /**
-   * Boundary evidence. whole-range carries the outer wrap. native-tools
-   * carries trusted-host Job ownership and separate tool enforcement.
+   * Boundary evidence. native-tools carries trusted-host Job ownership and
+   * separate tool enforcement; trusted-host records the managed range only.
    */
   sandbox: RunSandboxFacts
 }
@@ -204,9 +186,9 @@ export interface RunSpec {
   command?: readonly string[]
   permissionMode?: PermissionMode
   /**
-   * Spawn-time confinement for this Run's harness range. Omitting it confines
-   * under {@link DEFAULT_RUN_SANDBOX_MODE} — confinement is the default, never
-   * an opt-in.
+   * Boundary request for this Run's harness range. Omitting it selects
+   * {@link DEFAULT_RUN_BOUNDARY_MODE} for the pinned command; a custom
+   * command is trusted-host transport.
    */
   sandbox?: RunSandboxSpec
 }
@@ -249,12 +231,6 @@ export interface RunOutcome {
   signal: NodeJS.Signals | null
   rangeExited: boolean
   error?: string
-  /**
-   * Set when confinement denied the harness range, or the runner itself failed.
-   * Present even for an otherwise clean exit, so a killed range is never
-   * reported as ordinary completion.
-   */
-  sandboxViolation?: RunSandboxVerdict
 }
 
 export type RunEvent =
@@ -277,7 +253,6 @@ export type RunEvent =
     }
   | { type: 'prompt_ended'; stopReason: StopReason }
   | { type: 'log'; stream: 'stderr'; text: string }
-  | { type: 'sandbox_violation'; verdict: RunSandboxVerdict }
   | { type: 'process_exit'; exitCode: number | null; signal: NodeJS.Signals | null; rangeExited: boolean }
 
 export type PermissionAnswer =
@@ -315,9 +290,9 @@ export interface ExecutionPolicySupport {
 
 export interface DshAcpExecutor {
   /**
-   * Queue-time gate. An unsupported issue stays unclaimed so one read-only or
-   * full request cannot block the rest of the project. Omitted means the
-   * caller has not asked this executor to refuse a policy up front.
+   * Queue-time gate. An unsupported issue stays unclaimed so one full-isolation
+   * request cannot block the rest of the project. Omitted means the caller has
+   * not asked this executor to refuse a policy up front.
    */
   executionPolicySupport?(policy: ExecutionPolicyRequest): ExecutionPolicySupport
   /** Only pass a fresh service-owned Run workspace, never the user's project target. */

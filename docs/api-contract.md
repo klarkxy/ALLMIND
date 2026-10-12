@@ -61,6 +61,14 @@ Issue creation accepts optional `ownedPaths` and `readOnlyPaths`: exact relative
 file names or directory prefixes ending in `/`, without glob or traversal syntax.
 An empty owned list preserves legacy unrestricted scope; read-only paths remain
 excluded. This is a scheduling and delivery constraint, not an OS sandbox.
+Issue creation also accepts `accessMode` (`'workspace-write'` by default, or
+`'read-only'`). Read-only is a permission-rule guard, not a process sandbox:
+the worker's `edit`/`delete`/`move` tool requests are denied (`read-only
+ticket`), and a read-only run whose delivery would contain file changes fails
+without a delivery. `isolationRequirement` accepts only `'trusted-host'` — the
+removed `'full'` value is rejected as `invalid_input` on create and plan
+update, while an issue stored with it before the upgrade is never rewritten and
+waits with dispatch reason `profile_unavailable`.
 Issue creation also accepts `references` (at most 20 absolute paths, resolved to
 canonical realpaths of files or directories the worker may read but never modify)
 and `attachments` (at most 50 named entries, each exactly one of `content` text

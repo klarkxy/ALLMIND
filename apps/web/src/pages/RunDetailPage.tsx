@@ -185,10 +185,10 @@ export function RunDetailPage() {
                   <dt>值守</dt>
                   <dd>{run.executionSnapshot.attendance === 'manual' ? '人工值守' : '有界无人值守'}</dd>
                   <dt>隔离要求</dt>
-                  <dd>{run.executionSnapshot.isolationRequirement === 'trusted-host' ? '受信主机' : '完整隔离'}</dd>
+                  <dd>{run.executionSnapshot.isolationRequirement === 'trusted-host' ? '受信主机' : '完整隔离（已移除）'}</dd>
                   <dt>执行边界</dt>
                   <dd>{run.executionSnapshot.boundaryMode === 'native-tools' ? '原生工具隔离（本机运行时受信任）'
-                    : run.executionSnapshot.boundaryMode === 'whole-range' ? '整进程隔离'
+                    : run.executionSnapshot.boundaryMode === 'whole-range' ? '外层隔离（已移除）'
                     : run.executionSnapshot.boundaryMode === 'trusted-host' ? '受信主机 CLI（权限由执行器控制）' : '历史未记录'}</dd>
                   <dt>配置</dt>
                   <dd><JsonDetails data={run.executionSnapshot.config} summary="查看配置" /></dd>

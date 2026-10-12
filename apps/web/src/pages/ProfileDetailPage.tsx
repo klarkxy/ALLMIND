@@ -132,9 +132,7 @@ export function ProfileDetailPage() {
               <dt>思考强度</dt>
               <dd className="mono">{profile.reasoningEffort ?? (isDsh ? '供应商默认' : 'CLI 默认')}</dd>
               <dt>执行边界</dt>
-              <dd>{harness && !isDsh ? '受信任的本机（trusted-host）'
-                : config.boundaryMode === 'native-tools' ? '原生工具隔离（本机运行时受信任）'
-                : config.boundaryMode === 'whole-range' ? '整进程隔离' : '配置未记录'}</dd>
+              <dd>{harness && !isDsh ? '受信任的本机（trusted-host）' : '原生工具隔离（本机运行时受信任）'}</dd>
               {!isDsh && command ? <>
                 <dt>自定义命令</dt>
                 <dd className="mono break-all">{command.map((part) => JSON.stringify(part)).join(' ')}</dd>

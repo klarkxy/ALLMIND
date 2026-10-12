@@ -14,12 +14,13 @@ async function setup() {
   const outside = join(root, 'outside')
   const protectedRoot = join(root, 'project')
   await Promise.all([workspaceRoot, tmp, outside, protectedRoot, dataRoot].map((dir) => mkdir(dir, { recursive: true })))
-  const ctx = (attendance: 'manual' | 'bounded-unattended' = 'manual'): PermissionRuleContext => ({
+  const ctx = (attendance: 'manual' | 'bounded-unattended' = 'manual', readOnly = false): PermissionRuleContext => ({
     workspaceRoot,
     writableRoots: [workspaceRoot, tmp],
     readRoots: [],
     protectedRoots: [protectedRoot, dataRoot],
     attendance,
+    readOnly,
   })
   return { root, workspaceRoot, tmp, outside, protectedRoot, dataRoot, ctx,
     cleanup: () => rm(root, { recursive: true, force: true }) }
@@ -149,4 +150,19 @@ test('unknown, missing or undecidable kinds escalate for manual and deny for bou
   assert.equal((await decidePermission({ toolKind: 'teleport' }, s.ctx())).decision, 'escalate')
   assert.equal((await decidePermission({ toolKind: 'edit' }, s.ctx())).decision, 'escalate')
   assert.equal((await decidePermission({ toolKind: 'edit', locations: [] }, s.ctx())).decision, 'escalate')
+})
+
+test('a read-only ticket denies writes but still allows reads and executes', async (t) => {
+  const s = await setup()
+  t.after(s.cleanup)
+  const ctx = s.ctx('manual', true)
+  for (const kind of ['edit', 'delete', 'move']) {
+    assert.deepEqual(
+      await decidePermission({ toolKind: kind, locations: [join(s.workspaceRoot, 'file.txt')] }, ctx),
+      { decision: 'deny', reason: 'read-only ticket' },
+    )
+  }
+  assert.equal((await decidePermission({ toolKind: 'read', locations: [join(s.workspaceRoot, 'file.txt')] }, ctx)).decision, 'allow')
+  assert.equal((await decidePermission({ toolKind: 'execute', rawInput: { command: 'pnpm test' } }, ctx)).decision, 'allow')
+  assert.equal((await decidePermission({ toolKind: 'think' }, ctx)).decision, 'allow')
 })

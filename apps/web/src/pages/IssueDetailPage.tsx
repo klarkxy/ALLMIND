@@ -470,7 +470,7 @@ function TaskPanel({
         <dt>值守</dt>
         <dd>{issue.attendance === 'bounded-unattended' ? '有界无人值守' : '人工值守'}</dd>
         <dt>隔离</dt>
-        <dd>{issue.isolationRequirement === 'full' ? '完整隔离' : '受信主机'}</dd>
+        <dd>{issue.isolationRequirement === 'full' ? '完整隔离（已移除）' : '受信主机'}</dd>
       </dl>
       <details className="fold">
         <summary>编号与来源</summary>
@@ -531,7 +531,6 @@ function PlanEditor({
   const [readOnlyPaths, setReadOnlyPaths] = useState('')
   const [accessMode, setAccessMode] = useState<'read-only' | 'workspace-write'>('workspace-write')
   const [attendance, setAttendance] = useState<'manual' | 'bounded-unattended'>('manual')
-  const [isolationRequirement, setIsolationRequirement] = useState<'trusted-host' | 'full'>('trusted-host')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
 
@@ -542,7 +541,6 @@ function PlanEditor({
     setReadOnlyPaths((issue.readOnlyPaths ?? []).join('\n'))
     setAccessMode(issue.accessMode ?? 'workspace-write')
     setAttendance(issue.attendance ?? 'manual')
-    setIsolationRequirement(issue.isolationRequirement ?? 'trusted-host')
     setError(null)
     setEditing(true)
   }
@@ -560,7 +558,6 @@ function PlanEditor({
         readOnlyPaths: lines(readOnlyPaths),
         accessMode,
         attendance,
-        isolationRequirement,
       })
       setEditing(false)
       onChanged()
@@ -572,7 +569,7 @@ function PlanEditor({
   }
 
   if (!canEdit && !editing) return null
-  const advancedInitiallyOpen = (issue.ownedPaths?.length ?? 0) > 0 || (issue.readOnlyPaths?.length ?? 0) > 0 || issue.accessMode === 'read-only' || issue.attendance === 'bounded-unattended' || issue.isolationRequirement === 'full'
+  const advancedInitiallyOpen = (issue.ownedPaths?.length ?? 0) > 0 || (issue.readOnlyPaths?.length ?? 0) > 0 || issue.accessMode === 'read-only' || issue.attendance === 'bounded-unattended'
   return (
     <Section title="执行前可改的安排" aria-label="执行前可改的安排">
       <p className="muted small">第一次执行开始之前，可以改依赖、路径、只读范围、值守和隔离。开始之后这些内容就冻结了。</p>
@@ -589,13 +586,11 @@ function PlanEditor({
             readOnlyPaths={readOnlyPaths}
             accessMode={accessMode}
             attendance={attendance}
-            isolationRequirement={isolationRequirement}
             onDependsOn={setDependsOn}
             onOwnedPaths={setOwnedPaths}
             onReadOnlyPaths={setReadOnlyPaths}
             onAccessMode={setAccessMode}
             onAttendance={setAttendance}
-            onIsolationRequirement={setIsolationRequirement}
             projectTasks={tasks}
             tasksLoading={tasksLoading}
             tasksFailed={tasksFailed}

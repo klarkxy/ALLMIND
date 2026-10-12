@@ -40,7 +40,6 @@ export function CreateIssueDialog({
   const [readOnlyPaths, setReadOnlyPaths] = useState('')
   const [accessMode, setAccessMode] = useState<'read-only' | 'workspace-write'>('workspace-write')
   const [attendance, setAttendance] = useState<'manual' | 'bounded-unattended'>('manual')
-  const [isolationRequirement, setIsolationRequirement] = useState<'trusted-host' | 'full'>('trusted-host')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [idemKey, setIdemKey] = useState('')
@@ -59,7 +58,6 @@ export function CreateIssueDialog({
       setReadOnlyPaths('')
       setAccessMode('workspace-write')
       setAttendance('manual')
-      setIsolationRequirement('trusted-host')
       setError(null)
       setIdemKey(newIdempotencyKey())
     }
@@ -87,7 +85,6 @@ export function CreateIssueDialog({
           readOnlyPaths: lines(readOnlyPaths),
           accessMode,
           attendance,
-          isolationRequirement,
           requesterRef: getRequesterRef(),
           clientRequestId: idemKey,
         },
@@ -180,13 +177,11 @@ export function CreateIssueDialog({
           readOnlyPaths={readOnlyPaths}
           accessMode={accessMode}
           attendance={attendance}
-          isolationRequirement={isolationRequirement}
           onDependsOn={setDependsOn}
           onOwnedPaths={setOwnedPaths}
           onReadOnlyPaths={setReadOnlyPaths}
           onAccessMode={setAccessMode}
           onAttendance={setAttendance}
-          onIsolationRequirement={setIsolationRequirement}
           projectTasks={related.tasks.map((task) => ({ id: task.id, title: task.title }))}
           tasksLoading={related.loading}
           tasksFailed={related.failed}

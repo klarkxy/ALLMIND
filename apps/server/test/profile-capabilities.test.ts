@@ -44,6 +44,7 @@ test('Profile probe snapshots config, returns actual ACP reasoning options, and 
       observedHome = spec.dshHome
       assert.equal(spec.sandbox?.workspaceRoot, observedRoot)
       assert.equal(spec.sandbox?.tempRoot, join(observedRoot, '..', 'tmp'))
+      assert.equal(spec.sandbox?.boundaryMode, 'native-tools')
       assert.equal(spec.dshHome, join(observedRoot, 'state', 'home'))
       assert.equal(await readFile(join(spec.dshHome, 'cordis.patch.yml'), 'utf8'), 'provider: test\n')
       assert.deepEqual(spec.env, { OCG_GATEWAY_KEY: 'synthetic-probe-key' })
@@ -93,18 +94,17 @@ test('Profile probe returns no options when ACP omits reasoning and denies token
       { actor: token, idempotencyKey: null }),
     (error) => error instanceof ApplicationError && error.code === 'permission_denied')
     assert.equal(starts, 0)
-    for (const boundaryMode of [['native-tools'], null, {}]) {
-      await assert.rejects(app.invoke('profile.capabilities', { providerRef: 'p', modelId: 'm', boundaryMode },
-        { actor: browser, idempotencyKey: null }),
-      (error) => error instanceof ApplicationError && error.code === 'invalid_input')
-    }
-    assert.equal(starts, 0)
+    // boundaryMode is no longer a probe input: it is ignored, and the probe
+    // always uses the harness's own boundary.
+    assert.deepEqual(await app.invoke('profile.capabilities', { providerRef: 'p', modelId: 'm', boundaryMode: 'bogus' },
+      { actor: browser, idempotencyKey: null }), { providerRef: 'p', modelId: 'm', reasoningOptions: [] })
+    assert.equal(starts, 1)
     assert.deepEqual(await app.invoke('profile.capabilities', { providerRef: 'p', modelId: 'm' },
       { actor: browser, idempotencyKey: null }), { providerRef: 'p', modelId: 'm', reasoningOptions: [] })
     await assert.rejects(app.invoke('profile.capabilities', { providerRef: '', modelId: 'm' },
       { actor: browser, idempotencyKey: null }),
     (error) => error instanceof ApplicationError && error.code === 'invalid_input')
-    assert.equal(starts, 1)
+    assert.equal(starts, 2)
   } finally {
     await app.close()
     await rm(root, { recursive: true, force: true })

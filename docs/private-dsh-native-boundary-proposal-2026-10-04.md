@@ -1,5 +1,7 @@
 # 私有原生 DSH 的执行边界调整候选
 
+状态补充（P4b / ADR 0002）：whole-range 外层边界已从运行时移除；DSH 固定 native-tools，CLI 固定 trusted-host。本文件保留为决策记录。
+
 状态：用户已明确批准，施工与实机验证完成。十张原生工单应用成功；工具正反向写入及取消退出验证通过。仅显式 native-tools 配置使用该模式，没有自动回退。最终证据见 phase1-acceptance-2026-10-04.md。
 
 ## 已确认的阻塞

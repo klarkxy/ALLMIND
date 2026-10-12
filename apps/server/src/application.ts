@@ -473,9 +473,6 @@ export class LachesisApplication implements OperationInvoker {
       case 'profile.list': return this.domain.listProfiles()
       case 'profile.capabilities': {
         if (context.actor.kind !== 'browser') throw new ApplicationError('permission_denied', 403, 'Only the local operator can inspect model capabilities')
-        if (input.boundaryMode !== undefined && (typeof input.boundaryMode !== 'string' || !['whole-range', 'native-tools', 'trusted-host'].includes(input.boundaryMode))) {
-          throw new ApplicationError('invalid_input', 400, 'Invalid execution boundary')
-        }
         const harnessId = input.harnessId === undefined ? DEFAULT_HARNESS_ID : text(input, 'harnessId')
         const harness = getHarness(harnessId)
         if (!harness) throw new ApplicationError('invalid_input', 400, 'Unknown harness')
@@ -499,7 +496,7 @@ export class LachesisApplication implements OperationInvoker {
           configJson: JSON.stringify(probeConfig),
         }, null)
         return this.supervisor.probeProfileCapabilities(resolved.providerRef, resolved.modelId,
-          cli ? 'trusted-host' : input.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range', harnessId, JSON.parse(resolved.configJson) as Record<string, unknown>)
+          harnessId, JSON.parse(resolved.configJson) as Record<string, unknown>)
       }
       case 'profile.get': return this.domain.getProfile(text(input, 'profileId'))
       case 'profile.create': {

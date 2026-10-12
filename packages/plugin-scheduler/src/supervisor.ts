@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { DEFAULT_STORAGE_POLICY, DEFAULT_HARNESS_ID, getHarness, type ExecutionBoundaryMode, type Evidence, type Issue, type Run, type RunCheckpoint, type StorageAdmission } from '@lachesis/contracts'
+import { DEFAULT_STORAGE_POLICY, DEFAULT_HARNESS_ID, getHarness, type Evidence, type Issue, type Run, type RunCheckpoint, type StorageAdmission } from '@lachesis/contracts'
 import { DomainError, ErrorCode, type Claim, type DomainService } from '@lachesis/plugin-domain'
 import { ACP_REASONING_CONFIG_ID, RangeExitUnconfirmedError, RuntimeEnvironmentError, classifyRuntimeEnvironmentError, isManagedTerminationOutcome, type DshAcpExecutor, type RunEvent, type RunHandle } from '@lachesis/plugin-runtime-dsh'
 import { REFERENCES_DIR, Workspace, prepareNativeSandboxDirectory } from '@lachesis/plugin-workspace'
@@ -75,6 +75,7 @@ function promptFor(issue: Issue): string {
     issue.readOnlyPaths?.length ? `Read-only paths; do not change:\n${issue.readOnlyPaths.join('\n')}` : '',
     issue.references?.length ? `Read-only reference paths (read as needed; never modify):\n${issue.references.join('\n')}` : '',
     issue.attachments?.length ? `Attachments are copies under ${REFERENCES_DIR}/ in the workspace and are not part of the delivery:\n${issue.attachments.map((item) => item.name).join('\n')}` : '',
+    issue.accessMode === 'read-only' ? 'This is a read-only ticket: do not modify files; report your findings in the final response.' : '',
     `Make the required edits and run relevant checks. Finish with a concise report of changes and verification.`,
   ].filter(Boolean).join('\n\n')
 }
@@ -128,8 +129,7 @@ export class RunSupervisor {
       const support = (this.runtime as DshAcpExecutor & {
         executionPolicySupport?: (request: typeof policy) => { supported: boolean; diagnostic: string | null }
       }).executionPolicySupport?.(policy)
-      if (!support && (policy.accessMode === 'read-only' || policy.requireFull)) return 'Execution policy capabilities are unknown'
-      return support?.supported === false ? support.diagnostic ?? 'Native DSH cannot enforce this execution policy' : null
+      return support?.supported === false ? support.diagnostic ?? 'This execution policy is unsupported' : null
     })
   }
 
@@ -167,7 +167,7 @@ export class RunSupervisor {
     if (closeError) throw closeError
   }
 
-  probeProfileCapabilities(providerRef: string, modelId: string, boundaryMode: ExecutionBoundaryMode = 'whole-range', harnessId = DEFAULT_HARNESS_ID, harnessConfig: Record<string, unknown> = {}): Promise<{
+  probeProfileCapabilities(providerRef: string, modelId: string, harnessId = DEFAULT_HARNESS_ID, harnessConfig: Record<string, unknown> = {}): Promise<{
     providerRef: string
     modelId: string
     reasoningOptions: Array<{ value: string; name: string }>
@@ -177,13 +177,13 @@ export class RunSupervisor {
       throw new ApplicationError('range_unconfirmed', 503, 'Worker exit is unconfirmed; restart Lachesis before probing again')
     }
     if (this.probes.size > 0) throw new ApplicationError('probe_busy', 409, 'A model capability probe is already running')
-    const probe = this.runProfileProbe(providerRef, modelId, boundaryMode, harnessId, harnessConfig)
+    const probe = this.runProfileProbe(providerRef, modelId, harnessId, harnessConfig)
     this.probes.add(probe)
     void probe.finally(() => this.probes.delete(probe)).catch(() => {})
     return probe
   }
 
-  private async runProfileProbe(providerRef: string, modelId: string, boundaryMode: ExecutionBoundaryMode, harnessId: string, harnessConfig: Record<string, unknown>): Promise<{
+  private async runProfileProbe(providerRef: string, modelId: string, harnessId: string, harnessConfig: Record<string, unknown>): Promise<{
     providerRef: string
     modelId: string
     reasoningOptions: Array<{ value: string; name: string }>
@@ -215,7 +215,9 @@ export class RunSupervisor {
       await this.workspace.ledger.assertHeld()
       handle = await this.runtime.start({
         cwd, dshHome, provider: providerRef, model: modelId, harnessId, harnessConfig,
-        sandbox: { mode: 'workspace-write', workspaceRoot: box, tempRoot, boundaryMode, accessMode: 'workspace-write', requireFull: false },
+        sandbox: { mode: 'workspace-write', workspaceRoot: box, tempRoot,
+          boundaryMode: harnessId === DEFAULT_HARNESS_ID ? 'native-tools' : 'trusted-host',
+          accessMode: 'workspace-write', requireFull: false },
         ...(ocgKey && harnessId === DEFAULT_HARNESS_ID ? { env: { OCG_GATEWAY_KEY: ocgKey } } : {}),
         permissionMode: 'reject-once',
       })
@@ -478,10 +480,12 @@ export class RunSupervisor {
       await this.materializeAttachments(issue.id, prepared.workspacePath)
       const home = await this.prepareDshHome(run.id, prepared.homePath, run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID)
       await prepareNativeSandboxDirectory(join(prepared.executionPath!, 'box'), home, prepared.tmpPath!)
+      // The workspace stays the grant root under native-tools too; writes are
+      // guarded by the permission rules, not by an outer confinement.
       const sandbox = { mode: 'workspace-write' as const,
-        boundaryMode: run.executionSnapshot?.boundaryMode ?? 'whole-range',
-        workspaceRoot: run.executionSnapshot?.accessMode === 'read-only'
-          ? join(prepared.executionPath!, 'box', 'state') : join(prepared.executionPath!, 'box'),
+        boundaryMode: run.executionSnapshot?.boundaryMode
+          ?? ((run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID) === DEFAULT_HARNESS_ID ? 'native-tools' as const : 'trusted-host' as const),
+        workspaceRoot: join(prepared.executionPath!, 'box'),
         tempRoot: prepared.tmpPath!,
         accessMode: run.executionSnapshot?.accessMode ?? 'workspace-write',
         requireFull: run.executionSnapshot?.isolationRequirement === 'full' }
@@ -553,11 +557,6 @@ export class RunSupervisor {
       if (outcome.state === 'failed' || outcome.error || (outcome.exitCode !== null && outcome.exitCode !== 0
         && !(outcome.terminatedAfterPrompt && isManagedTerminationOutcome(outcome)))) {
         throw new Error(outcome.error ?? `Worker exited unsuccessfully (${outcome.exitCode})`)
-      }
-      // Confinement stopped the range, so whatever it managed to leave in the
-      // workspace is untrusted and must never become a delivery.
-      if (outcome.sandboxViolation) {
-        throw new Error(outcome.error ?? `Worker violated its ${outcome.sandboxViolation.mode} sandbox`)
       }
       if (this.cancelling.has(run.id)) return
       if (this.stopping) throw new Error('Service stopped after the worker exited; unfinished work was preserved')
@@ -705,6 +704,7 @@ export class RunSupervisor {
           readRoots: issue.references ?? [],
           protectedRoots: [project.rootPath, this.dataRoot],
           attendance: run.executionSnapshot?.attendance ?? 'manual',
+          readOnly: run.executionSnapshot?.accessMode === 'read-only',
         })
     const allowOpt = event.options.find((option) => option.kind === 'allow_once' || option.optionId === 'allow-once')
     const rejectOpt = event.options.find((option) => option.kind === 'reject_once' || option.optionId === 'reject-once')
@@ -801,7 +801,7 @@ export class RunSupervisor {
         const readiness = this.runtime.checkReadiness
           ? await this.runtime.checkReadiness({ cwd: prepared.workspacePath, dshHome: home, harnessId, harnessConfig,
             sandbox: { mode: 'workspace-write', workspaceRoot: join(prepared.executionPath!, 'box'), tempRoot: prepared.tmpPath!, accessMode: 'workspace-write', requireFull: false,
-              ...(harnessId === DEFAULT_HARNESS_ID ? {} : { boundaryMode: 'trusted-host' as const }) } })
+              boundaryMode: harnessId === DEFAULT_HARNESS_ID ? 'native-tools' : 'trusted-host' } })
           : { ready: false, code: 'readiness_unsupported', diagnostic: 'This executor does not implement environment checks' }
         if (this.stopping) throw new ApplicationError('service_stopping', 503, 'Lachesis stopped during the check')
         if (readiness.ready) this.domain.clearProjectEnvironment(worker, projectId, expectedVersion)

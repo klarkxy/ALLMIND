@@ -97,13 +97,11 @@ export function PlanFields({
   readOnlyPaths,
   accessMode,
   attendance,
-  isolationRequirement,
   onDependsOn,
   onOwnedPaths,
   onReadOnlyPaths,
   onAccessMode,
   onAttendance,
-  onIsolationRequirement,
   projectTasks,
   tasksLoading = false,
   tasksFailed = false,
@@ -116,13 +114,11 @@ export function PlanFields({
   readOnlyPaths: string
   accessMode?: AccessMode
   attendance?: AttendanceMode
-  isolationRequirement?: 'trusted-host' | 'full'
   onDependsOn: (value: string) => void
   onOwnedPaths: (value: string) => void
   onReadOnlyPaths: (value: string) => void
   onAccessMode?: (value: AccessMode) => void
   onAttendance?: (value: AttendanceMode) => void
-  onIsolationRequirement?: (value: 'trusted-host' | 'full') => void
   projectTasks?: { id: string; title: string }[]
   tasksLoading?: boolean
   tasksFailed?: boolean
@@ -195,14 +191,6 @@ export function PlanFields({
             <ShSelect id={`${prefix}-attend`} value={attendance} onChange={(v) => onAttendance(v as AttendanceMode)} options={[
               { value: 'manual', label: '人工值守（操作需要人批准）' },
               { value: 'bounded-unattended', label: '有界无人值守（允许范围内自动批准）' },
-            ]} />
-          </Field>
-        ) : null}
-        {onIsolationRequirement && isolationRequirement !== undefined ? (
-          <Field label="隔离要求" htmlFor={`${prefix}-isolation`} hint="完整隔离需要后端支持；不满足时这张任务不会开始。">
-            <ShSelect id={`${prefix}-isolation`} value={isolationRequirement} onChange={(v) => onIsolationRequirement(v as 'trusted-host' | 'full')} options={[
-              { value: 'trusted-host', label: '受信主机（默认）' },
-              { value: 'full', label: '完整隔离（需要后端支持）' },
             ]} />
           </Field>
         ) : null}

@@ -61,12 +61,15 @@ for (const harness of HARNESSES.filter(h => h.protocol !== 'dsh')) {
 test('CLI policies and missing executable are per-run refusals', async () => {
   const runtime = new LocalHarnessRuntime(opts)
   for (const policy of [ { harnessId: 'unknown', accessMode: 'workspace-write', requireFull: false },
-    { harnessId: 'kimi-acp', accessMode: 'read-only', requireFull: false },
     { harnessId: 'codex-cli', accessMode: 'workspace-write', requireFull: true },
+    { harnessId: 'codex-cli', accessMode: 'read-only', requireFull: true },
     { harnessId: 'antigravity-cli', accessMode: 'workspace-write', requireFull: false, attendance: 'manual' },
     { harnessId: 'codex-cli', accessMode: 'workspace-write', requireFull: false, attendance: 'manual' } ] as const) {
     assert.equal(runtime.executionPolicySupport(policy).supported, false)
   }
+  // Read-only is a rule-level guard: the CLI still runs trusted-host.
+  assert.equal(runtime.executionPolicySupport({ harnessId: 'kimi-acp', accessMode: 'read-only', requireFull: false }).supported, true)
+  assert.equal(runtime.executionPolicySupport({ accessMode: 'read-only', requireFull: false }).supported, true)
   await runtime.closeAll()
   await runFixture('kimi-acp', 'success', async (runtime, spec) => {
     await assert.rejects(runtime.start({ ...spec, command: ['lachesis-no-such-cli-123456'] }), /unavailable/)

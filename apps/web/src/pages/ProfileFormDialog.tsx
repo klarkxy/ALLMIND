@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { DEFAULT_HARNESS_ID, HARNESSES, getHarness, type ExecutionBoundaryMode } from '@lachesis/contracts'
+import { DEFAULT_HARNESS_ID, HARNESSES, getHarness } from '@lachesis/contracts'
 import { isConflict, profilesApi, type ProfileCapabilities } from '@/api/client'
 import type { Profile } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
@@ -47,7 +47,6 @@ export function ProfileFormDialog({
   const [effort, setEffort] = useState('')
   const [harnessId, setHarnessId] = useState(DEFAULT_HARNESS_ID)
   const [executable, setExecutable] = useState('')
-  const [boundaryMode, setBoundaryMode] = useState<ExecutionBoundaryMode>('native-tools')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [capabilities, setCapabilities] = useState<ProfileCapabilities | null>(null)
@@ -69,8 +68,6 @@ export function ProfileFormDialog({
       setProviderRef(profile?.providerRef ?? '')
       setModelId(profile?.modelId ?? '')
       setEffort(profile?.reasoningEffort ?? '')
-      setBoundaryMode(selectedHarness !== DEFAULT_HARNESS_ID ? 'trusted-host'
-        : mode === 'create' || config.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range')
       setError(null)
       setCapabilities(null)
       setCapabilityError(null)
@@ -98,7 +95,6 @@ export function ProfileFormDialog({
     setProviderRef('')
     setModelId('')
     setExecutable('')
-    setBoundaryMode(value === DEFAULT_HARNESS_ID ? 'native-tools' : 'trusted-host')
     clearProbe()
     setError(null)
   }
@@ -115,7 +111,6 @@ export function ProfileFormDialog({
       ...(saved.maxAttendance === undefined ? {} : { maxAttendance: saved.maxAttendance }),
       ...(saved.maxAccessMode === undefined ? {} : { maxAccessMode: saved.maxAccessMode }),
     }
-    config.boundaryMode = isDsh ? boundaryMode : 'trusted-host'
     config.providerRef = isDsh ? providerRef.trim() : harness?.agent
     config.modelId = modelId.trim()
     config.reasoningEffort = effort.trim() || null
@@ -141,7 +136,7 @@ export function ProfileFormDialog({
     try {
       const probeConfig = buildConfig()
       delete probeConfig.reasoningEffort
-      const result = await profilesApi.capabilities(provider, model, boundaryMode, harnessId, JSON.stringify(probeConfig))
+      const result = await profilesApi.capabilities(provider, model, harnessId, JSON.stringify(probeConfig))
       if (serial === probeSerial.current) setCapabilities(result)
     } catch (err) {
       if (serial === probeSerial.current) setCapabilityError(err)
@@ -279,27 +274,8 @@ export function ProfileFormDialog({
         <Field label="执行边界" htmlFor={`${id}-boundary`}
           hint={!isDsh
             ? '复用已安装 CLI 的本机登录。Lachesis 隔离工作目录并管理进程生命周期；CLI 保留本机权限。'
-            : boundaryMode === 'native-tools'
-            ? '本机运行时受信任，文件与终端工具使用原生沙箱；配置和临时文件保持私有。Windows 暂不支持只读或完整隔离。'
-            : '限制整个执行进程；当前 Windows 原生终端工具与此模式不兼容。'}>
-          {isDsh ? <Select
-            value={boundaryMode}
-            disabled={busy}
-            onValueChange={(value) => {
-              if (value === 'native-tools' || value === 'whole-range') {
-                setBoundaryMode(value)
-                clearProbe()
-              }
-            }}
-          >
-            <SelectTrigger id={`${id}-boundary`} className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="native-tools">原生工具隔离</SelectItem>
-              <SelectItem value="whole-range">整进程隔离</SelectItem>
-            </SelectContent>
-          </Select> : <p id={`${id}-boundary`} className="text-sm">受信主机 CLI</p>}
+            : '本机运行时受信任，文件与终端工具使用原生沙箱；配置和临时文件保持私有。'}>
+          <p id={`${id}-boundary`} className="text-sm">{isDsh ? '原生工具隔离（固定）' : '受信主机 CLI（固定）'}</p>
         </Field>
         {harness && ['agy', 'codex'].includes(harness.protocol) ? <p className="muted small">{harness.name} 仅支持有界无人值守执行，创建任务时请选择对应值守方式。</p> : null}
         <Field

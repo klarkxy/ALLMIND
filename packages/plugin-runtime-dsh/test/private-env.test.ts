@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict'
-import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join, parse, resolve } from 'node:path'
+import { dirname, join, parse, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { ExecutionPolicyError, createDshAcpExecutor } from '../src/index.ts'
 import { acpCommandFromPinnedBin, defaultAcpCommand, pinnedDshBin } from '../src/command.ts'
 import { AcpRun } from '../src/run.ts'
 import {
-  gateConfinedWrap,
   mapAgentlessWindowsTemp,
   nativeExecutionPolicySupport,
   pinnedWindowsAclPrefix,
@@ -108,17 +106,19 @@ test('an explicit root is used as itself and a wider ancestor is refused', async
     dshHome: layout.home,
     sandbox: { workspaceRoot: dirname(layout.root), accessMode: 'workspace-write', requireFull: false },
   }), /common ancestor/)
+  // Read-only is a rule-level guard now; it resolves the same grant as
+  // workspace-write instead of a narrowed state-only root.
   const readOnly = await resolveRunGrant({
     cwd: layout.cwd,
     dshHome: layout.home,
-    sandbox: { mode: 'workspace-write', workspaceRoot: layout.state, accessMode: 'read-only', requireFull: false },
+    sandbox: { mode: 'workspace-write', workspaceRoot: layout.root, accessMode: 'read-only', requireFull: false },
   })
-  assert.equal(readOnly.workspaceRoot, resolve(layout.state))
+  assert.equal(readOnly.workspaceRoot, resolve(layout.root))
   await assert.rejects(() => resolveRunGrant({
     cwd: layout.cwd,
     dshHome: layout.home,
-    sandbox: { workspaceRoot: layout.root, accessMode: 'read-only', requireFull: false },
-  }), /common ancestor/)
+    sandbox: { workspaceRoot: layout.state, accessMode: 'read-only', requireFull: false },
+  }), /must contain the Run workspace and home/)
   await assert.rejects(() => resolveRunGrant({
     cwd: layout.cwd,
     dshHome: layout.home,
@@ -251,66 +251,35 @@ test('a linked sandbox root is refused', async (t) => {
   }), /linked/)
 })
 
-test('windows policy matches the installed partial windows-acl backend', async () => {
+test('policy support accepts read-only and workspace-write and refuses full isolation', async () => {
   const source = await readFile(fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-sandbox-local')), 'utf8')
   assert.match(source, /win32:\s*\["windows-acl"\]/)
   assert.match(source, /"windows-acl":\s*"partial"/)
   assert.match(source, /darwin:\s*\["seatbelt"\]/)
   assert.match(source, /seatbelt:\s*"full"/)
   assert.match(source, /linux:\s*\["bwrap",\s*"landlock"\]/)
-  const readOnly = nativeExecutionPolicySupport({ accessMode: 'read-only', requireFull: false }, 'win32')
-  const full = nativeExecutionPolicySupport({ accessMode: 'workspace-write', requireFull: true }, 'win32')
-  const write = nativeExecutionPolicySupport({ accessMode: 'workspace-write', requireFull: false }, 'win32')
-  assert.equal(readOnly.supported, false)
-  assert.match(readOnly.diagnostic ?? '', /windows-acl/)
-  assert.match(readOnly.diagnostic ?? '', /partial/)
-  assert.equal(full.supported, false)
-  assert.match(full.diagnostic ?? '', /partial/)
+  // Read-only is a rule-level guard, so it is always supported.
+  assert.equal(nativeExecutionPolicySupport({ accessMode: 'read-only', requireFull: false }).supported, true)
+  const write = nativeExecutionPolicySupport({ accessMode: 'workspace-write', requireFull: false })
   assert.equal(write.supported, true)
   assert.equal(write.diagnostic, null)
-  assert.equal(nativeExecutionPolicySupport({ accessMode: 'read-only', requireFull: false }, 'linux').supported, false)
-  assert.equal(nativeExecutionPolicySupport({ accessMode: 'workspace-write', requireFull: true }, 'linux').supported, true)
-  assert.equal(nativeExecutionPolicySupport({ accessMode: 'workspace-write', requireFull: false }, 'darwin').supported, true)
+  const full = nativeExecutionPolicySupport({ accessMode: 'workspace-write', requireFull: true })
+  assert.equal(full.supported, false)
+  assert.match(full.diagnostic ?? '', /no longer supported/)
+  assert.equal(nativeExecutionPolicySupport({ accessMode: 'read-only', requireFull: true }).supported, false)
 })
 
-test('fake full wraps proceed and partial or unknown wraps are refused', async () => {
-  const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: join(tmpdir(), 'lachesis-wrap') }
-  const request = { mode: 'workspace-write' as const, accessMode: 'workspace-write' as const, requireFull: true }
-  let calls = 0
-  const wrapped = async (enforcement: 'full' | 'partial' | 'unknown') => gateConfinedWrap(request, ['bin'], policy, async () => {
-    calls++
-    return {
-      argv: ['wrapped'],
-      enforcement: enforcement === 'unknown' ? 'unknown' as 'full' : enforcement,
-      denialSignatures: [],
-      runnerFailureRules: [],
-    }
-  }, 'linux')
-  assert.equal((await wrapped('full')).argv[0], 'wrapped')
-  await assert.rejects(() => wrapped('partial'), /Partial sandbox enforcement/)
-  await assert.rejects(() => wrapped('unknown'), /Unknown sandbox enforcement/)
-  assert.equal(calls, 3)
-  await assert.rejects(() => gateConfinedWrap(
-    { mode: 'workspace-write', accessMode: 'read-only', requireFull: false },
-    ['bin'], policy, async () => { calls++; throw new Error('should not confine') }, 'win32',
-  ), /windows-acl/)
-  await assert.rejects(() => gateConfinedWrap(
-    { mode: 'workspace-write', accessMode: 'workspace-write', requireFull: true },
-    ['bin'], policy, async () => { calls++; throw new Error('should not confine') }, 'win32',
-  ), /windows-acl/)
-  assert.equal(calls, 3)
-})
-
-test('read-only, full, and a widened root never spawn', async (t) => {
+test('unsupported policies and a widened root never spawn', async (t) => {
   const layout = await makeExecutionLayout('lachesis-no-spawn-')
   t.after(layout.cleanup)
   const cases = [
+    // Read-only is allowed by policy, but this root does not contain the Run
+    // workspace and home, so the grant still refuses it.
     { accessMode: 'read-only' as const, requireFull: false, workspaceRoot: layout.state },
     { accessMode: 'workspace-write' as const, requireFull: true, workspaceRoot: layout.root },
     { accessMode: 'workspace-write' as const, requireFull: false, workspaceRoot: dirname(layout.root) },
   ]
   for (const sandbox of cases) {
-    let confine = 0
     let spawn = 0
     const run = new AcpRun({
       cwd: layout.cwd,
@@ -323,26 +292,18 @@ test('read-only, full, and a widened root never spawn', async (t) => {
     }, {
       host: {
         subprocess: {},
-        confine: async () => {
-          confine++
-          return { argv: ['wrapped'], enforcement: 'partial' as const, denialSignatures: [], runnerFailureRules: [] }
-        },
         spawn: () => { spawn++; throw new Error('spawned') },
       } as never,
       onClosed: () => {},
     })
     await assert.rejects(() => run.activate(), ExecutionPolicyError)
     assert.equal(spawn, 0)
-    if (!nativeExecutionPolicySupport({ accessMode: sandbox.accessMode, requireFull: sandbox.requireFull }).supported) {
-      assert.equal(confine, 0)
-    }
   }
 })
 
 test('spawn env overrides ambient profile names and keeps the explicit root', async (t) => {
   const layout = await makeExecutionLayout('lachesis-spawn-env-')
   t.after(layout.cleanup)
-  let root = ''
   let env: NodeJS.ProcessEnv | undefined
   const run = new AcpRun({
     cwd: layout.cwd,
@@ -368,10 +329,6 @@ test('spawn env overrides ambient profile names and keeps the explicit root', as
   }, {
     host: {
       subprocess: {},
-      confine: async (_argv: readonly string[], policy: { workspaceRoot: string }) => {
-        root = policy.workspaceRoot
-        return { argv: [process.execPath], enforcement: 'partial' as const, denialSignatures: [], runnerFailureRules: [] }
-      },
       spawn: (spec: { env?: NodeJS.ProcessEnv }) => {
         env = spec.env
         throw new Error('spawn-stop')
@@ -380,8 +337,6 @@ test('spawn env overrides ambient profile names and keeps the explicit root', as
     onClosed: () => {},
   })
   await assert.rejects(() => run.activate(), /spawn-stop/)
-  assert.equal(root, resolve(layout.root))
-  assert.notEqual(resolve(root).toLowerCase(), resolve(dirname(layout.root)).toLowerCase())
   assert.equal(env?.HOME, resolve(layout.home))
   assert.equal(env?.USERPROFILE, resolve(layout.home))
   assert.equal(env?.DSH_HOME, resolve(layout.home))
@@ -392,68 +347,9 @@ test('spawn env overrides ambient profile names and keeps the explicit root', as
   assert.notEqual(env?.HOME?.toLowerCase(), resolve(homedir()).toLowerCase())
 })
 
-test('spawn maps agentless temp before the child starts and does not spawn a sessionful wrap', async (t) => {
-  const layout = await makeBoxLayout('lachesis-map-spawn-')
-  t.after(layout.cleanup)
-  const prefix = pinnedWindowsAclPrefix()
-  const box = resolve(layout.box)
-  const agentless = [
-    ...prefix, '--workspace', box, '--temp', tmpdir(), '--mode', 'workspace-write', '--', process.execPath, 'agent',
-  ]
-  let spawned: readonly string[] | undefined
-  let spawns = 0
-  const host = (argv: readonly string[], spawn: () => void) => ({
-    subprocess: {},
-    confine: async () => ({ argv, enforcement: 'partial' as const, denialSignatures: [], runnerFailureRules: [] }),
-    spawn: (spec: { argv: readonly string[] }) => {
-      spawns += 1
-      spawned = spec.argv
-      spawn()
-    },
-  })
-  const run = new AcpRun({
-    cwd: layout.cwd,
-    dshHome: layout.home,
-    provider: 'p',
-    model: 'm',
-    command: fixtureCommand(),
-    sandbox: {
-      mode: 'workspace-write',
-      workspaceRoot: layout.box,
-      tempRoot: layout.tmp,
-      accessMode: 'workspace-write',
-      requireFull: false,
-    },
-  }, { host: host(agentless, () => { throw new Error('spawn-stop') }) as never, onClosed: () => {} })
-  await assert.rejects(() => run.activate(), /spawn-stop/)
-  assert.equal(spawned?.[prefix.length + 3], resolve(layout.tmp))
-  assert.notEqual(spawned?.[prefix.length + 3]?.toLowerCase(), resolve(tmpdir()).toLowerCase())
-  const dash = agentless.indexOf('--')
-  const sessionful = [...agentless.slice(0, dash), '--write-sid', 'S-1', '--temp-write-sid', 'S-2', ...agentless.slice(dash)]
-  spawns = 0
-  const refused = new AcpRun({
-    cwd: layout.cwd,
-    dshHome: layout.home,
-    provider: 'p',
-    model: 'm',
-    command: fixtureCommand(),
-    sandbox: {
-      mode: 'workspace-write',
-      workspaceRoot: layout.box,
-      tempRoot: layout.tmp,
-      accessMode: 'workspace-write',
-      requireFull: false,
-    },
-  }, { host: host(sessionful, () => { throw new Error('spawned') }) as never, onClosed: () => {} })
-  await assert.rejects(() => refused.activate(), /Sessionful/)
-  assert.equal(spawns, 0)
-})
-
-test('a confined child uses the private temp sibling and a sibling write is denied', { timeout: 45_000 }, async (t) => {
+test('a trusted-transport child uses the private home and temp sibling', { timeout: 45_000 }, async (t) => {
   const layout = await makeBoxLayout('lachesis-private-child-')
   t.after(layout.cleanup)
-  const escapePath = join(layout.execution, 'sibling-denied.txt')
-  t.after(async () => { await rm(escapePath, { force: true }) })
   const executor = createDshAcpExecutor({ bindProcessExit: false })
   t.after(() => executor.closeAll())
   const run = await executor.start({
@@ -477,7 +373,6 @@ test('a confined child uses the private temp sibling and a sibling write is deni
       TMPDIR: tmpdir(),
       DSH_HOME: join(homedir(), '.dsh'),
       APPDATA: join(homedir(), 'AppData', 'Roaming'),
-      LACHESIS_FIXTURE_ESCAPE_PATH: escapePath,
     },
   })
   const events = sinkEvents(run)
@@ -498,24 +393,12 @@ test('a confined child uses the private temp sibling and a sibling write is deni
   assert.equal(echo.appData, join(resolve(layout.home), 'AppData', 'Roaming'))
   assert.equal(echo.tmpdir, privateBase)
   assert.equal(run.processFacts?.sandbox.workspaceRoot, resolve(layout.box))
-  if (process.platform === 'win32') {
-    assert.equal(echo.temp, echo.tmp)
-    assert.equal(resolve(dirname(echo.tmp)).toLowerCase(), privateBase.toLowerCase())
-    assert.match(basename(echo.tmp), /^dsh-/)
-    assert.notEqual(resolve(dirname(echo.tmp)).toLowerCase(), resolve(tmpdir()).toLowerCase())
-  } else {
-    assert.equal(echo.tmp, privateBase)
-    assert.equal(echo.temp, privateBase)
-  }
-  const sent = run.send('ESCAPE sibling').then(() => undefined, (error: unknown) => error)
-  const violation = await events.waitFor((event) => event.type === 'sandbox_violation', 20_000)
-  assert.equal(violation.type, 'sandbox_violation')
-  assert.equal(violation.type === 'sandbox_violation' ? violation.verdict.denied : false, true)
-  await assert.rejects(stat(escapePath), (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT')
-  await sent
-  await run.close().catch(() => undefined)
+  assert.equal(run.processFacts?.sandbox.boundaryMode, 'trusted-host')
+  // No outer wrap rewrites temp any more: the child sees the private base directly.
+  assert.equal(echo.tmp, privateBase)
+  assert.equal(echo.temp, privateBase)
+  await run.close()
   const outcome = await run.done
   assert.equal(outcome.rangeExited, true)
-  assert.equal(outcome.sandboxViolation?.denied, true)
-  assert.notEqual(outcome.exitCode, null)
+  assert.equal(outcome.state, 'closed')
 })

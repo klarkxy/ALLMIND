@@ -45,12 +45,11 @@ export function resolveProfileConfig(
   const dsh = harnessId === DEFAULT_HARNESS_ID || harnessId.startsWith('dsh')
   const cli = harness && harness.protocol !== 'dsh'
   if (dsh || cli) {
-    const allowed = new Set(['providerRef', 'modelId', 'reasoningEffort', 'maxAccessMode', 'maxAttendance', 'boundaryMode', ...(cli ? ['command'] : [])])
+    const allowed = new Set(['providerRef', 'modelId', 'reasoningEffort', 'maxAccessMode', 'maxAttendance', ...(cli ? ['command'] : [])])
     if (Object.keys(config).some((key) => !allowed.has(key))) invalid('Unknown or secret-bearing harness configuration field')
     for (const [key, values] of [
       ['maxAccessMode', ['read-only', 'workspace-write']],
       ['maxAttendance', ['manual', 'bounded-unattended']],
-      ['boundaryMode', cli ? ['trusted-host'] : ['whole-range', 'native-tools']],
     ] as const) {
       if (config[key] !== undefined && (typeof config[key] !== 'string' || !values.includes(config[key] as never))) invalid(`Invalid Profile ${key}`)
     }
@@ -71,6 +70,6 @@ export function resolveProfileConfig(
   if (dsh && (!providerRef.trim() || !modelId.trim())) invalid('Profile configuration is incomplete')
   if (cli && harness.effortValues && reasoningEffort && !harness.effortValues.includes(reasoningEffort)) invalid('This executor does not support the requested reasoning effort')
   if (cli && harness.agent === 'devin' && reasoningEffort) invalid('Devin model identifiers include the effort; use the CLI default effort')
-  const merged = dsh || cli ? { ...config, providerRef, modelId, reasoningEffort, ...(cli ? { boundaryMode: 'trusted-host' } : {}) } : config
+  const merged = dsh || cli ? { ...config, providerRef, modelId, reasoningEffort } : config
   return { harnessId, configJson: JSON.stringify(merged), providerRef, modelId, reasoningEffort }
 }

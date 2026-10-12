@@ -17,6 +17,7 @@ class FakeAcp implements DshAcpExecutor {
   constructor(
     private readonly fileForAttempt: (attempt: number) => string = () => 'result.txt',
     private readonly replyChunks: string[] = [],
+    private readonly write = true,
   ) {}
   async start(spec: RunSpec): Promise<RunHandle> {
     this.specifications.push(spec)
@@ -24,6 +25,7 @@ class FakeAcp implements DshAcpExecutor {
     const runId = randomUUID()
     const sessionId = `session-${runId}`
     const replyChunks = this.replyChunks
+    const write = this.write
     const prompts = this.prompts
     return {
       runId,
@@ -40,7 +42,7 @@ class FakeAcp implements DshAcpExecutor {
       })(),
       async send(prompt: string) {
         prompts.push(prompt)
-        await writeFile(join(spec.cwd, file), 'finished by isolated worker\n')
+        if (write) await writeFile(join(spec.cwd, file), 'finished by isolated worker\n')
         return { stopReason: 'end_turn', promptEnded: true }
       },
       async answerPermission() {},
@@ -126,6 +128,7 @@ test('Issue executes in an isolated directory, freezes, and never writes the pro
     assert.equal(spec.sandbox?.workspaceRoot, join(executionRoot, 'box'))
     assert.equal(spec.sandbox?.tempRoot, join(executionRoot, 'tmp'))
     assert.equal(spec.sandbox?.accessMode, 'workspace-write')
+    assert.equal(spec.sandbox?.boundaryMode, 'native-tools')
     assert.equal(spec.permissionMode, 'defer')
     assert.equal(detail.deliveries[0]?.files[0]?.path, 'result.txt')
     await assert.rejects(readFile(join(projectRoot, 'result.txt')))
@@ -184,6 +187,66 @@ test('rework uses the prior frozen delivery as the next Run starting point', asy
     assert.equal(second.comments.find((comment) => comment.text === 'Add the second file')?.delivered, true)
   } finally {
     await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a read-only ticket fails on file changes and delivers a report without them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lachesis-readonly-'))
+  const projectRoot = join(root, 'project')
+  await mkdir(projectRoot)
+  await writeFile(join(projectRoot, 'original.txt'), 'untouched\n')
+  const invoke = (app: LachesisApplication) => (operation: string, input: Record<string, unknown>, key: string | null = null) =>
+    app.invoke(operation, input, { actor: browser, idempotencyKey: key })
+  let projectId = ''
+  let profileId = ''
+  const makeIssue = async (app: LachesisApplication, title: string) => {
+    if (projectId === '') {
+      const project = await invoke(app)('project.create', { name: 'Fixture', kind: 'files', rootPath: projectRoot }) as Project
+      const profile = await invoke(app)('profile.create', { name: 'Builder', avatarPresetId: 'default',
+        providerRef: 'fake', modelId: 'fake-model', reasoningEffort: null }) as Profile
+      projectId = project.id
+      profileId = profile.id
+    }
+    app.start()
+    return invoke(app)('issue.create', { projectId, title, description: 'Inspect only',
+      acceptanceCriteria: [], dispatch: { mode: 'require', profileId },
+      requesterRef: 'test', accessMode: 'read-only' }, `ro-${title}`) as Promise<Issue>
+  }
+  const waitFor = async (app: LachesisApplication, issue: Issue, status: string) => {
+    const deadline = Date.now() + 8_000
+    for (;;) {
+      const detail = app.domain.getIssueDetail(issue.id)
+      if (detail.issue.status === status) return detail
+      if (Date.now() > deadline) assert.fail(`Issue stayed ${detail.issue.status}, expected ${status}`)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    }
+  }
+  const writer = new FakeAcp()
+  const app = await LachesisApplication.open(join(root, 'data'), writer)
+  try {
+    const issue = await makeIssue(app, 'read-only-writer')
+    const detail = await waitFor(app, issue, 'failed')
+    // File changes in a read-only ticket can never become a delivery.
+    assert.equal(detail.deliveries.length, 0)
+    const spec = writer.specifications[0]!
+    assert.equal(spec.sandbox?.accessMode, 'read-only')
+    assert.equal(spec.sandbox?.boundaryMode, 'native-tools')
+    assert.match(writer.prompts[0]!, /read-only ticket: do not modify files/)
+    await assert.rejects(readFile(join(projectRoot, 'result.txt')))
+  } finally {
+    await app.close()
+  }
+  const reader = new FakeAcp(() => 'result.txt', ['Findings: nothing to change'], false)
+  const app2 = await LachesisApplication.open(join(root, 'data'), reader)
+  try {
+    const issue = await makeIssue(app2, 'read-only-reader')
+    const detail = await waitFor(app2, issue, 'awaiting_review')
+    assert.equal(detail.deliveries.length, 1)
+    assert.deepEqual(detail.deliveries[0]!.files, [])
+    assert.equal(detail.deliveries[0]!.finalResponse, 'Findings: nothing to change')
+  } finally {
+    await app2.close()
     await rm(root, { recursive: true, force: true })
   }
 })
