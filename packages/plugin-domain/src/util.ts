@@ -13,6 +13,10 @@ export function sha256Json(value: unknown): string {
   return createHash('sha256').update(stableStringify(value)).digest('hex')
 }
 
+export function sha256Bytes(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
 export function stableStringify(value: unknown): string {
   return JSON.stringify(sortValue(value))
 }

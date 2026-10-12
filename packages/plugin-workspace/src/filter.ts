@@ -1,5 +1,8 @@
 import { Git } from './git.ts'
 
+/** Top-level run-workspace directory carrying issue attachments; never part of a delivery. */
+export const REFERENCES_DIR = '.lachesis-refs'
+
 const SENSITIVE_BASENAMES = new Set([
   '.env',
   '.netrc',
@@ -24,6 +27,7 @@ export function isSensitivePath(posixPath: string): boolean {
   const parts = lowered.split('/')
   const base = parts[parts.length - 1] ?? ''
   if (parts.includes('.git') || parts.includes('.dsh') || parts.includes('.ssh')) return true
+  if (parts[0] === REFERENCES_DIR) return true
   if (base === '.env' || base.startsWith('.env.')) return true
   if (SENSITIVE_BASENAMES.has(base)) return true
   if (/\.(pem|key|p12|pfx|kdbx|ks|jks)$/i.test(base)) return true

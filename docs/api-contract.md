@@ -64,6 +64,14 @@ Issue creation accepts optional `ownedPaths` and `readOnlyPaths`: exact relative
 file names or directory prefixes ending in `/`, without glob or traversal syntax.
 An empty owned list preserves legacy unrestricted scope; read-only paths remain
 excluded. This is a scheduling and delivery constraint, not an OS sandbox.
+Issue creation also accepts `references` (at most 20 absolute paths, resolved to
+canonical realpaths of files or directories the worker may read but never modify)
+and `attachments` (at most 50 named entries, each exactly one of `content` text
+or an absolute `sourcePath`; at most 1 MiB each, 8 MiB total). The service reads
+attachment bytes at creation and stores them in the data dir; `Issue` exposes
+only `attachments` metadata (`name`, `size`, `sha256`), never bytes. Before each
+Run starts, attachments are materialized read-only style under the workspace
+`.lachesis-refs/` directory, which never enters a delivery or checkpoint.
 Dependency release still requires the exact accepted file-changing Delivery to
 have been applied. Repreparing against a changed target creates a new Application
 identity and requires a new explicit apply request; prior verification is not reused.
@@ -137,7 +145,7 @@ non-browser actors.
 | --- | --- | --- |
 | `list_projects` | — | `{ items: { id, name, kind, rootPath, targetBranch }[] }` |
 | `list_profiles` | — | `{ items: { id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision }[] }` |
-| `dispatch` | `{ requestId, project, title, description, acceptanceCriteria? [], profileId?, profileMode?, dependsOn?, ownedPaths?, attendance? 'manual' }` | `{ issueId, status, version }`; `project` is a project id or an absolute path inside a registered project root; `profileMode` defaults to `'require'` with `profileId` else `'auto'`; `requestId` is the idempotency key |
+| `dispatch` | `{ requestId, project, title, description, acceptanceCriteria? [], profileId?, profileMode?, dependsOn?, ownedPaths?, references? [], attachments? [], attendance? 'manual' }` | `{ issueId, status, version }`; `project` is a project id or an absolute path inside a registered project root; `profileMode` defaults to `'require'` with `profileId` else `'auto'`; `requestId` is the idempotency key; `references` are absolute paths the worker may read (max 20); `attachments` are `{ name, content? \| sourcePath? }` entries copied under `.lachesis-refs/` in the run workspace (max 50; issue responses carry metadata only, never bytes) |
 | `wait` | `{ issueId, timeoutSec? 30 (0–600) }` | `AgentStatus`; returns as soon as the issue finishes or needs input, else polls; `timedOut` means still running |
 | `check` | `{ issueId }` | `AgentStatus`, non-blocking |
 | `get_result` | `{ issueId, deliveryId?, path? }` | `{ deliveryId, runId, profileId, summary, finalResponse, files, evidence, baseRef, createdAt }` of the latest delivery, or a file review with `path`; `no_delivery` when none |

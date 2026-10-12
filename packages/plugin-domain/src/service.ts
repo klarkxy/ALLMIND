@@ -3,7 +3,6 @@ import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqli
 import type {
   Application,
   ApplicationStatus,
-  CreateIssueInput,
   CreateProfileInput,
   CreateProjectInput,
   Delivery,
@@ -37,7 +36,7 @@ import type {
 } from '@lachesis/contracts'
 import { DEFAULT_STORAGE_POLICY, getHarness, CLI_ADAPTER_VERSION, type ExecutionBoundaryMode, type AttendanceMode } from '@lachesis/contracts'
 import { DomainError, ErrorCode } from './errors.ts'
-import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
+import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
 import type {
   Actor,
   ApplicationDetail,
@@ -46,6 +45,7 @@ import type {
   Claim,
   ClaimOptions,
   DeliveryInput,
+  DomainIssueInput,
   EvaluateInput,
   IdempotencyRef,
   IssueComment,
@@ -71,6 +71,7 @@ import {
   parseAfter,
   parseCursor,
   parseJson,
+  sha256Bytes,
   sha256Json,
   stableStringify,
 } from './util.ts'
@@ -490,7 +491,7 @@ export class DomainService {
     })
   }
 
-  createIssue(actor: Actor, input: CreateIssueInput, idempotency: IdempotencyRef): Issue {
+  createIssue(actor: Actor, input: DomainIssueInput, idempotency: IdempotencyRef): Issue {
     requireOperator(actor, 'create issues')
     this.assertIssueInput(input)
     this.assertExecutionPolicy(input)
@@ -529,6 +530,7 @@ export class DomainService {
         accessMode: input.accessMode ?? 'workspace-write',
         attendance: input.attendance ?? 'manual',
         isolationRequirement: input.isolationRequirement ?? 'trusted-host',
+        references: [...new Set(input.references ?? [])],
         requesterRef: input.requesterRef,
         clientRequestId: input.clientRequestId ?? null,
         status,
@@ -543,8 +545,9 @@ export class DomainService {
           `INSERT INTO issues (
             id, project_id, title, description, acceptance_criteria, dispatch_mode, dispatch_profile_id,
             requester_ref, client_request_id, status, version, generation, current_run_id, accepted_delivery_id,
-            created_at, updated_at, owned_paths, read_only_paths, access_mode, attendance, isolation_requirement
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+            created_at, updated_at, owned_paths, read_only_paths, access_mode, attendance, isolation_requirement,
+            references_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           issue.id,
           issue.projectId,
@@ -563,6 +566,7 @@ export class DomainService {
           issue.accessMode!,
           issue.attendance!,
           issue.isolationRequirement!,
+          JSON.stringify(issue.references),
         )
       } catch (error) {
         if (isUniqueViolation(error) && issue.clientRequestId) {
@@ -576,6 +580,12 @@ export class DomainService {
       }
       for (const depId of dependsOn) {
         this.db.prepare('INSERT INTO issue_dependencies (issue_id, depends_on) VALUES (?, ?)').run(issue.id, depId)
+      }
+      const insertAttachment = this.db.prepare(
+        'INSERT INTO issue_attachments (issue_id, name, size, sha256, bytes) VALUES (?, ?, ?, ?, ?)')
+      for (const attachment of input.attachments ?? []) {
+        insertAttachment.run(issue.id, attachment.name, attachment.bytes.length,
+          sha256Bytes(attachment.bytes), attachment.bytes)
       }
       this.emit(issue.projectId, issue.id, null, 'issue.created', { status: issue.status, title: issue.title })
       return this.getIssue(issue.id)
@@ -1539,6 +1549,17 @@ export class DomainService {
     return this.db.prepare('SELECT * FROM deliveries WHERE issue_id = ? ORDER BY created_at ASC, id ASC').all(issueId).map((row) => this.mapDelivery(row))
   }
 
+  /** Attachment bytes for run preparation; metadata lives on the Issue itself. */
+  issueAttachmentBytes(issueId: Id): { name: string; bytes: Uint8Array }[] {
+    return this.db.prepare('SELECT name, bytes FROM issue_attachments WHERE issue_id = ? ORDER BY rowid').all(issueId)
+      .map((row) => ({ name: asText(row.name), bytes: row.bytes as Uint8Array }))
+  }
+
+  private attachmentsOf(issueId: Id): { name: string; size: number; sha256: string }[] {
+    return this.db.prepare('SELECT name, size, sha256 FROM issue_attachments WHERE issue_id = ? ORDER BY rowid').all(issueId)
+      .map((row) => ({ name: asText(row.name), size: asInt(row.size), sha256: asText(row.sha256) }))
+  }
+
   listPendingQuestions(issueId: Id): PendingQuestion[] {
     return this.db.prepare(`SELECT q.* FROM questions q
       JOIN runs r ON r.id = q.run_id
@@ -1791,6 +1812,10 @@ export class DomainService {
     if (version < 4) this.tx(() => {
       this.db.exec(MIGRATION_V4)
       this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?)').run(nowIso())
+    })
+    if (version < 5) this.tx(() => {
+      this.db.exec(MIGRATION_V5)
+      this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)').run(nowIso())
     })
   }
 
@@ -2069,7 +2094,7 @@ export class DomainService {
     }
   }
 
-  private assertIssueInput(input: CreateIssueInput): void {
+  private assertIssueInput(input: DomainIssueInput): void {
     if (!input.title.trim()) throw new DomainError(ErrorCode.invalidInput, 'Issue title is required')
     if (input.dispatch.mode !== 'require' && input.dispatch.mode !== 'auto') {
       throw new DomainError(ErrorCode.invalidInput, 'Invalid dispatch mode')
@@ -2159,6 +2184,8 @@ export class DomainService {
       accessMode: asText(row.access_mode) as NonNullable<Issue['accessMode']>,
       attendance: asText(row.attendance) as NonNullable<Issue['attendance']>,
       isolationRequirement: asText(row.isolation_requirement) as NonNullable<Issue['isolationRequirement']>,
+      references: parseJson<string[]>(row.references_json),
+      attachments: this.attachmentsOf(id),
       requesterRef: asText(row.requester_ref),
       clientRequestId: asTextOrNull(row.client_request_id),
       status: asText(row.status) as IssueStatus,

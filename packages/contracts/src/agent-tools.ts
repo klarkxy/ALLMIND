@@ -24,7 +24,8 @@ export const AGENT_TOOLS = [
   {
     name: 'dispatch',
     description: 'Create an issue on a project and queue it for execution. ' +
-      'Pass a stable requestId so a retry after a network failure returns the same issue instead of duplicating work.',
+      'Pass a stable requestId so a retry after a network failure returns the same issue instead of duplicating work; ' +
+      'optional read-only reference paths and attachment files ride along on the ticket.',
     input: z.object({
       requestId: id,
       project: z.string().min(1),
@@ -35,6 +36,12 @@ export const AGENT_TOOLS = [
       profileMode: z.enum(['require', 'auto']).optional(),
       dependsOn: z.array(id).max(100).optional(),
       ownedPaths: z.array(path).max(100).optional(),
+      references: z.array(path).max(20).optional(),
+      attachments: z.array(z.object({
+        name: z.string().min(1).max(200),
+        content: z.string().optional(),
+        sourcePath: path.optional(),
+      }).strict()).max(50).optional(),
       attendance: z.enum(['manual', 'bounded-unattended']).default('manual'),
     }).strict(),
   },

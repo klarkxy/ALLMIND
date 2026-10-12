@@ -1,5 +1,6 @@
 import type {
   Application,
+  CreateIssueInput,
   Delivery,
   Evaluation,
   Evidence,
@@ -12,6 +13,20 @@ import type {
   Run,
   RunCheckpoint,
 } from '@lachesis/contracts'
+
+/** Resolved attachment payload the domain stores verbatim; no filesystem I/O here. */
+export interface IssueAttachmentBytes {
+  name: string
+  bytes: Uint8Array
+}
+
+/**
+ * What the domain accepts at issue creation: wire input where references are
+ * already canonical and attachments are already read into bytes.
+ */
+export type DomainIssueInput = Omit<CreateIssueInput, 'attachments'> & {
+  attachments?: IssueAttachmentBytes[]
+}
 
 export type ActorKind = 'operator' | 'worker'
 

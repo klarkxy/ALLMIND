@@ -148,6 +148,20 @@ export interface Dispatch {
   profileId: Id | null
 }
 
+/** Attachment metadata on an Issue; bytes never leave the service data dir. */
+export interface IssueAttachmentMeta {
+  name: string
+  size: number
+  sha256: string
+}
+
+/** Wire form of an attachment: inline text or a file read at create time. */
+export interface IssueAttachmentInput {
+  name: string
+  content?: string
+  sourcePath?: string
+}
+
 export interface Issue {
   id: Id
   projectId: Id
@@ -162,6 +176,10 @@ export interface Issue {
   accessMode?: AccessMode
   attendance?: AttendanceMode
   isolationRequirement?: 'trusted-host' | 'full'
+  /** Canonical read-only paths the worker may consult outside the workspace. */
+  references?: string[]
+  /** Copies materialized under the workspace .lachesis-refs/ directory. */
+  attachments?: IssueAttachmentMeta[]
   requesterRef: string
   clientRequestId: string | null
   status: IssueStatus
@@ -286,6 +304,9 @@ export interface CreateIssueInput {
   accessMode?: AccessMode
   attendance?: AttendanceMode
   isolationRequirement?: 'trusted-host' | 'full'
+  /** Absolute paths resolved and canonicalized by the application layer. */
+  references?: string[]
+  attachments?: IssueAttachmentInput[]
   requesterRef: string
   clientRequestId?: string
 }

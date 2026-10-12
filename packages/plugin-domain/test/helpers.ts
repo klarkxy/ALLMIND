@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
-import type { CreateIssueInput, CreateProfileInput, CreateProjectInput } from '../../contracts/src/index.ts'
-import { openDomain, type Actor, type DeliveryInput, type DomainService } from '../src/index.ts'
+import type { CreateProfileInput, CreateProjectInput } from '../../contracts/src/index.ts'
+import { openDomain, type Actor, type DeliveryInput, type DomainIssueInput, type DomainService } from '../src/index.ts'
 
 export const operator: Actor = { kind: 'operator', id: 'operator-1' }
 export const workerA: Actor = { kind: 'worker', id: 'worker-a' }
@@ -43,7 +43,7 @@ export function profileInput(name = 'Builder'): CreateProfileInput {
   }
 }
 
-export function issueInput(projectId: string, profileId: string, title: string): CreateIssueInput {
+export function issueInput(projectId: string, profileId: string, title: string): DomainIssueInput {
   return {
     projectId,
     title,

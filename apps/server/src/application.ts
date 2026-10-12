@@ -1,5 +1,6 @@
-import { isAbsolute, relative } from 'node:path'
-import { realpath, stat } from 'node:fs/promises'
+import { dirname, isAbsolute, relative } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import type {
   CreateIssueInput,
@@ -12,7 +13,7 @@ import type {
   StoragePolicy,
   Project,
 } from '@lachesis/contracts'
-import { resolveProfileConfig, type DomainService, type IdempotencyRef } from '@lachesis/plugin-domain'
+import { resolveProfileConfig, type DomainIssueInput, type DomainService, type IdempotencyRef, type IssueAttachmentBytes } from '@lachesis/plugin-domain'
 import { DEFAULT_HARNESS_ID, getHarness } from '@lachesis/contracts'
 import LachesisDomain from '@lachesis/plugin-domain/plugin'
 import { RangeExitUnconfirmedError, type DshAcpExecutor } from '@lachesis/plugin-runtime-dsh'
@@ -65,6 +66,37 @@ function number(input: Record<string, unknown>, key: string): number {
     throw new ApplicationError('invalid_input', 400, `${key} must be an integer`)
   }
   return value
+}
+
+const pathKey = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value
+
+/** Equal to or a descendant of `root`, after platform case-normalization. */
+function pathInsideRoot(root: string, candidate: string): boolean {
+  const rel = relative(pathKey(root), pathKey(candidate))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel))
+}
+
+const REFERENCE_LIMIT = 20
+const ATTACHMENT_LIMIT = 50
+const ATTACHMENT_MAX_BYTES = 1_048_576
+const ATTACHMENT_TOTAL_MAX_BYTES = 8_388_608
+
+/** Attachment names become relative paths under the run's .lachesis-refs/ directory. */
+function attachmentName(value: unknown): string {
+  const fail = (why: string): never => {
+    throw new ApplicationError('invalid_attachment', 400, `Attachment name "${typeof value === 'string' ? value : String(value)}" ${why}`)
+  }
+  if (typeof value !== 'string') return fail('must be a string')
+  const name = value.replaceAll('\\', '/')
+  if (name.length === 0) fail('must not be empty')
+  if (name.length > 200) fail('must be at most 200 characters')
+  if (name.startsWith('/') || /^[A-Za-z]:/.test(name)) fail('must be a relative path')
+  for (const segment of name.split('/')) {
+    if (segment === '' || segment === '.' || segment === '..') fail('must not contain empty, . or .. segments')
+    if (/[<>:"|?*\u0000-\u001f\u007f]/.test(segment)) fail('must not contain <>:"|?* or control characters')
+    if (/[. ]$/.test(segment)) fail('must not end a segment with a space or dot')
+  }
+  return name
 }
 
 export class LachesisApplication implements OperationInvoker {
@@ -185,18 +217,13 @@ export class LachesisApplication implements OperationInvoker {
       if (typeof input.rootPath !== 'string' || !isAbsolute(input.rootPath)) throw new ApplicationError('invalid_path', 400, 'Project path must be absolute')
       const rootPath = await realpath(input.rootPath)
       if (!(await stat(rootPath)).isDirectory()) throw new ApplicationError('invalid_path', 400, 'Project path must be a directory')
-      const key = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value
-      const overlaps = (a: string, b: string) => {
-        const rel = relative(key(a), key(b))
-        return rel === '' || (rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel))
-      }
       const dataPath = await realpath(this.dataRoot)
-      if (overlaps(dataPath, rootPath) || overlaps(rootPath, dataPath)) {
+      if (pathInsideRoot(dataPath, rootPath) || pathInsideRoot(rootPath, dataPath)) {
         throw new ApplicationError('invalid_path', 400, 'Project and service data directories must not overlap')
       }
       for (const project of this.domain.listProjects().items) {
         const existing = await realpath(project.rootPath)
-        if (overlaps(existing, rootPath) || overlaps(rootPath, existing)) {
+        if (pathInsideRoot(existing, rootPath) || pathInsideRoot(rootPath, existing)) {
           throw new ApplicationError('target_overlap', 409, 'This target overlaps a registered project; use that project')
         }
       }
@@ -205,6 +232,96 @@ export class LachesisApplication implements OperationInvoker {
     const pending = this.registrationQueue.catch(() => {}).then(create)
     this.registrationQueue = pending
     return pending
+  }
+
+  /**
+   * Turn the wire references/attachments into canonical domain payloads.
+   * References are realpath'd paths the worker may read; attachment bytes are
+   * read here so the domain transaction stores immutable copies. Rejections
+   * carry their own error codes so callers can tell a bad path from a bad file.
+   */
+  private async resolveIssueAssets(input: Record<string, unknown>): Promise<{
+    references: string[]
+    attachments: IssueAttachmentBytes[]
+  }> {
+    const dataPath = await realpath(this.dataRoot)
+    const references: string[] = []
+    if (input.references !== undefined) {
+      if (!Array.isArray(input.references) || input.references.length > REFERENCE_LIMIT) {
+        throw new ApplicationError('invalid_reference', 400, `references must be an array of at most ${REFERENCE_LIMIT} absolute paths`)
+      }
+      const home = await realpath(homedir()).catch(() => homedir())
+      const seen = new Set<string>()
+      for (const value of input.references) {
+        if (typeof value !== 'string' || !isAbsolute(value)) {
+          throw new ApplicationError('invalid_reference', 400, `Reference must be an absolute path: ${String(value)}`)
+        }
+        const real = await realpath(value).catch(() => {
+          throw new ApplicationError('invalid_reference', 400, `Reference does not exist: ${value}`)
+        })
+        if (dirname(real) === real) {
+          throw new ApplicationError('invalid_reference', 400, `Reference must not be a filesystem root: ${value}`)
+        }
+        if (pathInsideRoot(real, home) && pathInsideRoot(home, real)) {
+          throw new ApplicationError('invalid_reference', 400, `Reference must not be the user home directory: ${value}`)
+        }
+        if (pathInsideRoot(dataPath, real) || pathInsideRoot(real, dataPath)) {
+          throw new ApplicationError('invalid_reference', 400, `Reference must not overlap the service data directory: ${value}`)
+        }
+        const key = pathKey(real)
+        if (!seen.has(key)) {
+          seen.add(key)
+          references.push(real)
+        }
+      }
+    }
+    const attachments: IssueAttachmentBytes[] = []
+    if (input.attachments !== undefined) {
+      if (!Array.isArray(input.attachments) || input.attachments.length > ATTACHMENT_LIMIT) {
+        throw new ApplicationError('invalid_attachment', 400, `attachments must be an array of at most ${ATTACHMENT_LIMIT} entries`)
+      }
+      const seen = new Set<string>()
+      let total = 0
+      for (const entry of input.attachments) {
+        const fail = (why: string): never => {
+          throw new ApplicationError('invalid_attachment', 400, why)
+        }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) fail('Each attachment must be an object')
+        const record = entry as Record<string, unknown>
+        const name = attachmentName(record.name)
+        const key = name.toLowerCase()
+        if (seen.has(key)) fail(`Duplicate attachment name: ${name}`)
+        seen.add(key)
+        const hasContent = typeof record.content === 'string'
+        const hasSource = typeof record.sourcePath === 'string' && record.sourcePath !== ''
+        if (hasContent && hasSource) fail(`Attachment ${name} must set only one of content or sourcePath`)
+        if (!hasContent && !hasSource) fail(`Attachment ${name} must set one of content or sourcePath`)
+        let bytes: Uint8Array
+        if (hasContent) {
+          bytes = Buffer.from(record.content as string, 'utf8')
+        } else {
+          const source = record.sourcePath as string
+          if (!isAbsolute(source)) fail(`Attachment ${name} sourcePath must be absolute: ${source}`)
+          const real = await realpath(source).catch(() => {
+            throw new ApplicationError('invalid_attachment', 400, `Attachment ${name} sourcePath does not exist: ${source}`)
+          })
+          if (!(await stat(real)).isFile()) fail(`Attachment ${name} sourcePath must be a regular file: ${source}`)
+          if (pathInsideRoot(dataPath, real)) {
+            fail(`Attachment ${name} sourcePath must not be inside the service data directory: ${source}`)
+          }
+          bytes = await readFile(real)
+        }
+        if (bytes.length > ATTACHMENT_MAX_BYTES) {
+          fail(`Attachment ${name} exceeds the ${ATTACHMENT_MAX_BYTES / 1024} KiB attachment limit`)
+        }
+        total += bytes.length
+        if (total > ATTACHMENT_TOTAL_MAX_BYTES) {
+          fail(`Attachments exceed the ${ATTACHMENT_TOTAL_MAX_BYTES / (1024 * 1024)} MiB total limit`)
+        }
+        attachments.push({ name, bytes })
+      }
+    }
+    return { references, attachments }
   }
 
   private guardPermission(actor: AuthActor, operation: string): void {
@@ -441,7 +558,9 @@ export class LachesisApplication implements OperationInvoker {
       case 'issue.create': {
         const projectId = text(input, 'projectId')
         this.guardProject(context.actor, projectId)
-        const issue = this.domain.createIssue(actor, input as unknown as CreateIssueInput, this.idem(context, input))
+        const assets = await this.resolveIssueAssets(input)
+        const issue = this.domain.createIssue(actor,
+          { ...(input as unknown as CreateIssueInput), ...assets }, this.idem(context, input))
         this.supervisor.wake()
         return issue
       }

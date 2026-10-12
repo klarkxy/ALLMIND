@@ -129,6 +129,8 @@ export class AgentTools {
       dispatch: { mode, profileId: mode === 'require' ? profileId : null },
       ...(input.dependsOn ? { dependsOn: input.dependsOn } : {}),
       ...(input.ownedPaths ? { ownedPaths: input.ownedPaths } : {}),
+      ...(input.references ? { references: input.references } : {}),
+      ...(input.attachments ? { attachments: input.attachments } : {}),
       requesterRef: actor.id,
       clientRequestId: input.requestId,
       attendance: input.attendance,

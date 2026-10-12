@@ -121,6 +121,25 @@ test('files: freeze untracked/binary/delete; filter ignored and secrets', { time
   assert.equal(kinds['.env'], undefined)
 })
 
+test('files: top-level .lachesis-refs never enters a delivery or checkpoint', { timeout: 60_000 }, async (t) => {
+  const ctx = await makeWorkspace('lachesis-files-refs-')
+  t.after(ctx.cleanup)
+  await write(ctx.projectRoot, 'app.js', 'base\n')
+  const prepared = await ctx.ws.prepareRun({ runId: 'run-refs', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
+  await write(prepared.workspacePath, 'result.txt', 'done\n')
+  await write(prepared.workspacePath, '.lachesis-refs/notes.md', 'attachment\n')
+  await write(prepared.workspacePath, '.lachesis-refs/nested/spec.txt', 'edited by worker\n')
+  await write(prepared.workspacePath, 'src/.lachesis-refs/inner.txt', 'nested is not reserved\n')
+  const frozen = await ctx.ws.freezeDelivery({ runId: 'run-refs', deliveryId: 'del-refs', worker: stopped })
+  const paths = frozen.files.map((file) => file.path)
+  assert.ok(paths.includes('result.txt'))
+  assert.equal(paths.some((path) => path.startsWith('.lachesis-refs')), false)
+  // Only the top-level directory is reserved; a same-named nested dir is content.
+  assert.ok(paths.includes('src/.lachesis-refs/inner.txt'))
+  const checkpoint = await ctx.ws.saveCheckpoint({ runId: 'run-refs', checkpointId: 'ck-refs', worker: stopped })
+  assert.equal(checkpoint.files.some((file) => file.path.startsWith('.lachesis-refs')), false)
+})
+
 test('files: three-way merge via git, conflict kept, verify always runs', { timeout: 60_000 }, async (t) => {
   const ctx = await makeWorkspace('lachesis-files-int-')
   t.after(ctx.cleanup)

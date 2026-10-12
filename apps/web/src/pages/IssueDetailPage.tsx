@@ -465,6 +465,18 @@ function TaskPanel({
         <dd>{issue.accessMode === 'read-only' ? '不可修改项目文件' : issue.ownedPaths?.length ? issue.ownedPaths.join('，') : '不限'}</dd>
         <dt>只读路径</dt>
         <dd>{issue.readOnlyPaths?.length ? issue.readOnlyPaths.join('，') : '无'}</dd>
+        {issue.references?.length ? (
+          <>
+            <dt>参考资料</dt>
+            <dd>{issue.references.join('，')}</dd>
+          </>
+        ) : null}
+        {issue.attachments?.length ? (
+          <>
+            <dt>附件</dt>
+            <dd>{issue.attachments.map((item) => `${item.name}（${formatBytes(item.size)}）`).join('，')}</dd>
+          </>
+        ) : null}
         <dt>访问</dt>
         <dd>{issue.accessMode === 'read-only' ? '只读，只产生报告' : '可以修改项目'}</dd>
         <dt>值守</dt>

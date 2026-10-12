@@ -1,4 +1,17 @@
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
+
+/** Read-only reference paths and issue attachments carried into each run. */
+export const MIGRATION_V5 = `
+ALTER TABLE issues ADD COLUMN references_json TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE issue_attachments (
+  issue_id TEXT NOT NULL REFERENCES issues(id),
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  bytes BLOB NOT NULL,
+  PRIMARY KEY (issue_id, name)
+) STRICT;
+`
 
 /** Existing full harness configuration was never recorded; do not fabricate it. */
 export const MIGRATION_V4 = `

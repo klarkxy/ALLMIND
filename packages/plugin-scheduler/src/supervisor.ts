@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { DEFAULT_STORAGE_POLICY, DEFAULT_HARNESS_ID, getHarness, type ExecutionBoundaryMode, type Evidence, type Issue, type Run, type RunCheckpoint, type StorageAdmission } from '@lachesis/contracts'
 import { DomainError, ErrorCode, type Claim, type DomainService } from '@lachesis/plugin-domain'
 import { ACP_REASONING_CONFIG_ID, RangeExitUnconfirmedError, RuntimeEnvironmentError, classifyRuntimeEnvironmentError, isManagedTerminationOutcome, type DshAcpExecutor, type RunEvent, type RunHandle } from '@lachesis/plugin-runtime-dsh'
-import { Workspace, prepareNativeSandboxDirectory } from '@lachesis/plugin-workspace'
+import { REFERENCES_DIR, Workspace, prepareNativeSandboxDirectory } from '@lachesis/plugin-workspace'
 import { ApplicationError } from './errors.ts'
 import { decidePermission, pathWithin } from './permission-policy.ts'
 import { visibleAssistantReply } from './response.ts'
@@ -73,6 +73,8 @@ function promptFor(issue: Issue): string {
     criteria ? `Acceptance criteria:\n${criteria}` : '',
     issue.ownedPaths?.length ? `Allowed write paths (exact file or directory ending in /):\n${issue.ownedPaths.join('\n')}` : '',
     issue.readOnlyPaths?.length ? `Read-only paths; do not change:\n${issue.readOnlyPaths.join('\n')}` : '',
+    issue.references?.length ? `Read-only reference paths (read as needed; never modify):\n${issue.references.join('\n')}` : '',
+    issue.attachments?.length ? `Attachments are copies under ${REFERENCES_DIR}/ in the workspace and are not part of the delivery:\n${issue.attachments.map((item) => item.name).join('\n')}` : '',
     `Make the required edits and run relevant checks. Finish with a concise report of changes and verification.`,
   ].filter(Boolean).join('\n\n')
 }
@@ -402,7 +404,8 @@ export class RunSupervisor {
         const estimate = sources.get(key) ?? await this.workspace.estimateRunReservation({ kind: project.kind, projectRoot: project.rootPath,
           targetBranch: project.targetBranch, ...(seedDeliveryId ? { seedDeliveryId } : {}) })
         sources.set(key, estimate)
-        estimates.set(issue.id, estimate)
+        const attachmentBytes = (issue.attachments ?? []).reduce((sum, item) => sum + item.size, 0)
+        estimates.set(issue.id, attachmentBytes > 0 ? { ...estimate, requiredBytes: estimate.requiredBytes + attachmentBytes } : estimate)
       } catch { /* An unavailable source or measurement is not a failed model execution. */ }
     }
     const admissions = new Map<string, StorageAdmission>()
@@ -411,6 +414,31 @@ export class RunSupervisor {
       for (const [id, estimate] of estimates) admissions.set(id, { ...estimate, observation, policyDigest })
     } catch { /* Fail closed; the next tick can obtain a fresh observation. */ }
     this.domain.setStorageAdmissions(admissions)
+  }
+
+  /**
+   * Copy the issue's stored attachments into the prepared workspace. A
+   * workspace that already contains the reserved name is never silently
+   * overwritten — the run fails instead.
+   */
+  private async materializeAttachments(issueId: string, workspacePath: string): Promise<void> {
+    const attachments = this.domain.issueAttachmentBytes(issueId)
+    if (attachments.length === 0) return
+    const directory = join(workspacePath, REFERENCES_DIR)
+    const exists = await lstat(directory).then(() => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return false
+        throw error
+      })
+    if (exists) {
+      throw new Error(`The prepared workspace already contains ${REFERENCES_DIR}/; refusing to overwrite`)
+    }
+    await mkdir(directory, { recursive: true })
+    for (const attachment of attachments) {
+      const target = join(directory, ...attachment.name.split('/'))
+      await mkdir(dirname(target), { recursive: true })
+      await writeFile(target, attachment.bytes)
+    }
   }
 
   private async prepareDshHome(runId: string, privateHome = join(this.workspace.executionRoot, runId, 'box', 'state', 'home'), harnessId = DEFAULT_HARNESS_ID): Promise<string> {
@@ -447,6 +475,7 @@ export class RunSupervisor {
         workspacePath: prepared.workspacePath,
         baseRef: prepared.baseRef,
       })
+      await this.materializeAttachments(issue.id, prepared.workspacePath)
       const home = await this.prepareDshHome(run.id, prepared.homePath, run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID)
       await prepareNativeSandboxDirectory(join(prepared.executionPath!, 'box'), home, prepared.tmpPath!)
       const sandbox = { mode: 'workspace-write' as const,
@@ -687,7 +716,7 @@ export class RunSupervisor {
         {
           workspaceRoot,
           writableRoots: [workspaceRoot, join(this.workspace.executionRoot, run.id, 'tmp')],
-          readRoots: [],
+          readRoots: issue.references ?? [],
           protectedRoots: [project.rootPath, this.dataRoot],
           attendance: run.executionSnapshot?.attendance ?? 'manual',
         })
