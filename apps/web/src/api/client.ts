@@ -5,6 +5,8 @@
  * - 列表响应兼容数组与 { items, nextCursor } 两种形状（契约两处表述不一致，见交付报告）。
  */
 import type { Page } from './types'
+import type { ExecutionBoundaryMode, ProfileCapabilities } from '@lachesis/contracts'
+export type { ProfileCapabilities } from '@lachesis/contracts'
 
 export class ApiError extends Error {
   readonly code: string
@@ -225,12 +227,6 @@ export const storageApi = {
   },
 }
 
-export interface ProfileCapabilities {
-  providerRef: string
-  modelId: string
-  reasoningOptions: Array<{ value: string; name: string }>
-}
-
 export const profilesApi = {
   async list(): Promise<Page<Profile>> {
     return asPage<Profile>(await api<unknown>('/profiles'))
@@ -238,9 +234,9 @@ export const profilesApi = {
   create(input: CreateProfileInput): Promise<Profile> {
     return api<Profile>('/profiles', { method: 'POST', body: input })
   },
-  capabilities(providerRef: string, modelId: string, boundaryMode: 'whole-range' | 'native-tools' = 'whole-range'): Promise<ProfileCapabilities> {
+  capabilities(providerRef: string, modelId: string, boundaryMode: ExecutionBoundaryMode = 'whole-range', harnessId?: string, configJson?: string): Promise<ProfileCapabilities> {
     return api<ProfileCapabilities>('/profiles/capabilities', {
-      method: 'POST', body: { providerRef, modelId, boundaryMode },
+      method: 'POST', body: { providerRef, modelId, boundaryMode, harnessId, configJson },
     })
   },
   update(id: Id, patch: Partial<CreateProfileInput> & { disabled?: boolean }, expectedRevision: number): Promise<Profile> {
@@ -303,6 +299,9 @@ function normalizeQuestion(raw: unknown): PendingQuestion | null {
           }
           if (asString(item['kind'])) entry.kind = asString(item['kind']) as string
           if (options && options.length > 0) entry.options = options
+          if (isRecord(item['optionLabels'])) {
+            entry.optionLabels = Object.fromEntries(Object.entries(item['optionLabels']).filter((pair): pair is [string, string] => typeof pair[1] === 'string'))
+          }
           if (typeof item['required'] === 'boolean') entry.required = item['required']
           items.push(entry)
         }

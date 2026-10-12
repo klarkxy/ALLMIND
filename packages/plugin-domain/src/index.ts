@@ -34,3 +34,4 @@ export function openDomain(databasePath: string | OpenDomainOptions): DomainServ
   return DomainService.open(typeof databasePath === 'string' ? { databasePath } : databasePath)
 }
 export { default } from './plugin.ts'
+export { resolveProfileConfig } from './profile-config.ts'

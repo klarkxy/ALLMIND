@@ -59,7 +59,7 @@ export const DEFAULT_RUN_SANDBOX_MODE: RunSandboxMode = 'workspace-write'
  * and does not apply that outer confine. Omitted means whole-range.
  * A failed Run never switches this choice.
  */
-export type RunBoundaryMode = 'whole-range' | 'native-tools'
+export type RunBoundaryMode = 'whole-range' | 'native-tools' | 'trusted-host'
 
 /** Outer confinement remains the default. `native-tools` is explicit. */
 export const DEFAULT_RUN_BOUNDARY_MODE: RunBoundaryMode = 'whole-range'
@@ -95,7 +95,17 @@ export interface RunSandboxSpec {
  * harness and a separate tool enforcement; it does not describe the harness
  * itself as a partial sandbox.
  */
-export type RunSandboxFacts = WholeRangeSandboxFacts | NativeToolsSandboxFacts
+export type RunSandboxFacts = WholeRangeSandboxFacts | NativeToolsSandboxFacts | TrustedHostSandboxFacts
+
+/** A managed CLI process range; file permissions remain the CLI's responsibility. */
+export interface TrustedHostSandboxFacts {
+  boundaryMode: 'trusted-host'
+  mode: RunSandboxMode
+  workspaceRoot: string
+  harnessEnforcement: 'trusted-host'
+  toolEnforcement: 'unknown'
+  denialSignatures: readonly string[]
+}
 
 /** Outer wrap facts. `boundaryMode` is omitted by older readers' fixtures. */
 export interface WholeRangeSandboxFacts {
@@ -165,6 +175,9 @@ export interface ProcessFacts {
 }
 
 export interface RunSpec {
+  /** Frozen harness selection; omitted preserves the native DSH adapter. */
+  harnessId?: string
+  harnessConfig?: Record<string, unknown>
   /** Absolute workspace. Becomes both spawn cwd and ACP `session/new` cwd. */
   cwd: string
   /**
@@ -227,6 +240,8 @@ export interface PromptReceipt {
 }
 
 export interface RunOutcome {
+  /** Successful ACP turn followed by observed teardown and the provider's known termination status. */
+  terminatedAfterPrompt?: boolean
   state: RunState
   deliveryStatus: DeliveryStatus
   stopReason?: StopReason
@@ -252,6 +267,7 @@ export type RunEvent =
       requestId: string
       sessionId: string
       toolCallId: string
+      title?: string
       options: PermissionOption[]
     }
   | { type: 'prompt_ended'; stopReason: StopReason }
@@ -281,6 +297,8 @@ export interface RunHandle {
 }
 
 export interface ExecutionPolicyRequest {
+  harnessId?: string
+  attendance?: 'manual' | 'bounded-unattended'
   accessMode: 'read-only' | 'workspace-write'
   requireFull: boolean
 }
@@ -298,7 +316,7 @@ export interface DshAcpExecutor {
    */
   executionPolicySupport?(policy: ExecutionPolicyRequest): ExecutionPolicySupport
   /** Only pass a fresh service-owned Run workspace, never the user's project target. */
-  checkReadiness?(spec: Pick<RunSpec, 'cwd' | 'dshHome' | 'sandbox'>): Promise<RuntimeReadiness>
+  checkReadiness?(spec: Pick<RunSpec, 'cwd' | 'dshHome' | 'sandbox' | 'harnessId' | 'harnessConfig'>): Promise<RuntimeReadiness>
   start(spec: RunSpec): Promise<RunHandle>
   closeAll(): Promise<void>
 }

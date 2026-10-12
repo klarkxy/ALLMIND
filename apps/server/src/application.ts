@@ -12,7 +12,8 @@ import type {
   StoragePolicy,
   Project,
 } from '@lachesis/contracts'
-import type { DomainService, IdempotencyRef } from '@lachesis/plugin-domain'
+import { resolveProfileConfig, type DomainService, type IdempotencyRef } from '@lachesis/plugin-domain'
+import { DEFAULT_HARNESS_ID, getHarness } from '@lachesis/contracts'
 import LachesisDomain from '@lachesis/plugin-domain/plugin'
 import { RangeExitUnconfirmedError, type DshAcpExecutor } from '@lachesis/plugin-runtime-dsh'
 import LachesisHarnessDsh from '@lachesis/plugin-runtime-dsh/plugin'
@@ -350,7 +351,8 @@ export class LachesisApplication implements OperationInvoker {
       case 'project.readiness': {
         const projectId = text(input, 'projectId')
         this.guardProject(context.actor, projectId)
-        const result = await this.supervisor.checkProjectReadiness(projectId, number(input, 'expectedVersion'))
+        const result = await this.supervisor.checkProjectReadiness(projectId, number(input, 'expectedVersion'),
+          input.profileId === undefined ? undefined : text(input, 'profileId'))
         this.supervisor.wake()
         return result
       }
@@ -373,11 +375,33 @@ export class LachesisApplication implements OperationInvoker {
       case 'profile.list': return this.domain.listProfiles()
       case 'profile.capabilities': {
         if (context.actor.kind !== 'browser') throw new ApplicationError('permission_denied', 403, 'Only the local operator can inspect model capabilities')
-        if (input.boundaryMode !== undefined && (typeof input.boundaryMode !== 'string' || !['whole-range', 'native-tools'].includes(input.boundaryMode))) {
+        if (input.boundaryMode !== undefined && (typeof input.boundaryMode !== 'string' || !['whole-range', 'native-tools', 'trusted-host'].includes(input.boundaryMode))) {
           throw new ApplicationError('invalid_input', 400, 'Invalid execution boundary')
         }
-        return this.supervisor.probeProfileCapabilities(text(input, 'providerRef'), text(input, 'modelId'),
-          input.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range')
+        const harnessId = input.harnessId === undefined ? DEFAULT_HARNESS_ID : text(input, 'harnessId')
+        const harness = getHarness(harnessId)
+        if (!harness) throw new ApplicationError('invalid_input', 400, 'Unknown harness')
+        const cli = harness.protocol !== 'dsh'
+        if (input.configJson !== undefined && typeof input.configJson !== 'string') throw new ApplicationError('invalid_input', 400, 'configJson must be a JSON object string')
+        let probeConfig: Record<string, unknown> = {}
+        if (typeof input.configJson === 'string') {
+          try {
+            const value: unknown = JSON.parse(input.configJson)
+            if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('object required')
+            probeConfig = value as Record<string, unknown>
+          } catch { throw new ApplicationError('invalid_input', 400, 'configJson must be a JSON object string') }
+        }
+        if (cli && typeof input.modelId !== 'string') throw new ApplicationError('invalid_input', 400, 'modelId must be a string; use an empty string for the CLI default')
+        // Discover effort options on the selected model independently of the saved effort.
+        probeConfig.reasoningEffort = null
+        probeConfig.modelId = cli ? input.modelId : text(input, 'modelId')
+        const resolved = resolveProfileConfig({ harnessId,
+          providerRef: cli ? harness.agent : text(input, 'providerRef'),
+          modelId: cli && input.modelId === '' ? '' : text(input, 'modelId'),
+          configJson: JSON.stringify(probeConfig),
+        }, null)
+        return this.supervisor.probeProfileCapabilities(resolved.providerRef, resolved.modelId,
+          cli ? 'trusted-host' : input.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range', harnessId, JSON.parse(resolved.configJson) as Record<string, unknown>)
       }
       case 'profile.get': return this.domain.getProfile(text(input, 'profileId'))
       case 'profile.create': {

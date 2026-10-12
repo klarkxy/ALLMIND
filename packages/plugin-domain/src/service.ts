@@ -1,3 +1,4 @@
+import { resolveProfileConfig, parseHarnessObject, harnessText, harnessTextOrNull, hasHarnessConfig } from './profile-config.ts'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import type {
   Application,
@@ -34,7 +35,7 @@ import type {
   StorageReservation,
   StorageReservationBackend,
 } from '@lachesis/contracts'
-import { DEFAULT_STORAGE_POLICY } from '@lachesis/contracts'
+import { DEFAULT_STORAGE_POLICY, getHarness, CLI_ADAPTER_VERSION, type ExecutionBoundaryMode, type AttendanceMode } from '@lachesis/contracts'
 import { DomainError, ErrorCode } from './errors.ts'
 import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
 import type {
@@ -126,104 +127,6 @@ function requireOperator(actor: Actor, action: string): void {
   }
 }
 
-function isDshHarness(harnessId: string): boolean {
-  return harnessId === DEFAULT_HARNESS_ID || harnessId.startsWith('dsh')
-}
-
-/** Lenient parse: blank, invalid or non-object harness config reads back as null so callers fall back. */
-function parseHarnessObject(configJson: string | null | undefined): Record<string, unknown> | null {
-  if (configJson === null || configJson === undefined) return null
-  const trimmed = configJson.trim()
-  if (!trimmed) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    return null
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-  return parsed as Record<string, unknown>
-}
-
-function hasHarnessConfig(config: Record<string, unknown> | null): config is Record<string, unknown> {
-  return config !== null && Object.keys(config).length > 0
-}
-
-function harnessText(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
-function harnessTextOrNull(value: unknown): string | null | undefined {
-  if (value === null) return null
-  return typeof value === 'string' ? value : undefined
-}
-
-interface ResolvedProfileConfig {
-  harnessId: string
-  configJson: string
-  providerRef: string
-  modelId: string
-  reasoningEffort: string | null
-}
-
-/**
- * Resolves the harness identity and configuration of a Profile, keeping the legacy ACP columns
- * and configJson in agreement. dsh harnesses mirror providerRef/modelId/reasoningEffort into
- * configJson; other harnesses keep their own config untouched and only use the columns as a
- * compatibility mirror.
- *
- * On create a blank ACP field means "not supplied" so a harness config can fill it in. On update an
- * explicit patch value always wins, including an empty string or null, so edits and clears behave
- * exactly as they did before harness support.
- */
-function resolveProfileConfig(
-  input: {
-    harnessId?: string
-    configJson?: string
-    providerRef?: string
-    modelId?: string
-    reasoningEffort?: string | null
-  },
-  current: ResolvedProfileConfig | null,
-): ResolvedProfileConfig {
-  const harnessId = (input.harnessId ?? current?.harnessId ?? DEFAULT_HARNESS_ID).trim()
-  if (!harnessId) throw new DomainError(ErrorCode.invalidInput, 'Profile harnessId is required')
-  const raw = input.configJson ?? current?.configJson ?? null
-  if (raw !== null && raw.trim() && !parseHarnessObject(raw)) {
-    throw new DomainError(ErrorCode.invalidInput, 'Profile configJson must be a JSON object')
-  }
-  const config = parseHarnessObject(raw) ?? {}
-  if (isDshHarness(harnessId)) {
-    const allowed = new Set(['providerRef', 'modelId', 'reasoningEffort', 'maxAccessMode', 'maxAttendance', 'boundaryMode'])
-    if (Object.keys(config).some((key) => !allowed.has(key))) {
-      throw new DomainError(ErrorCode.invalidInput, 'Unknown or secret-bearing DSH configuration field')
-    }
-    if (config.maxAccessMode !== undefined && (typeof config.maxAccessMode !== 'string' || !['read-only', 'workspace-write'].includes(config.maxAccessMode))) {
-      throw new DomainError(ErrorCode.invalidInput, 'Invalid Profile maxAccessMode')
-    }
-    if (config.maxAttendance !== undefined && (typeof config.maxAttendance !== 'string' || !['manual', 'bounded-unattended'].includes(config.maxAttendance))) {
-      throw new DomainError(ErrorCode.invalidInput, 'Invalid Profile maxAttendance')
-    }
-    if (config.boundaryMode !== undefined && (typeof config.boundaryMode !== 'string' || !['whole-range', 'native-tools'].includes(config.boundaryMode))) {
-      throw new DomainError(ErrorCode.invalidInput, 'Invalid Profile boundaryMode')
-    }
-  }
-  const supplied = (explicit: string | undefined): boolean =>
-    explicit !== undefined && (current !== null || explicit.trim().length > 0)
-  const providerRef = supplied(input.providerRef) ? (input.providerRef as string) : harnessText(config.providerRef) ?? current?.providerRef ?? ''
-  const modelId = supplied(input.modelId) ? (input.modelId as string) : harnessText(config.modelId) ?? current?.modelId ?? ''
-  const reasoningEffort = input.reasoningEffort !== undefined && (current !== null || input.reasoningEffort !== null)
-    ? input.reasoningEffort
-    : harnessTextOrNull(config.reasoningEffort) ?? current?.reasoningEffort ?? null
-  if (isDshHarness(harnessId) && (!providerRef.trim() || !modelId.trim())) {
-    throw new DomainError(ErrorCode.invalidInput, 'Profile configuration is incomplete')
-  }
-  const merged = isDshHarness(harnessId)
-    ? { ...config, providerRef, modelId, reasoningEffort }
-    : config
-  return { harnessId, configJson: JSON.stringify(merged), providerRef, modelId, reasoningEffort }
-}
-
 export function hasDependencyCycle(edges: Map<string, readonly string[]>): boolean {
   const visiting = new Set<string>()
   const visited = new Set<string>()
@@ -247,7 +150,7 @@ export function hasDependencyCycle(edges: Map<string, readonly string[]>): boole
 export class DomainService {
   private readonly db: DatabaseSync
   private storageAdmissions: Map<Id, StorageAdmission> | null = null
-  private executionPolicySupport: ((policy: { accessMode: 'read-only' | 'workspace-write'; requireFull: boolean; boundaryMode: 'whole-range' | 'native-tools' }) => string | null) | null = null
+  private executionPolicySupport: ((policy: { harnessId: string; attendance: AttendanceMode; accessMode: 'read-only' | 'workspace-write'; requireFull: boolean; boundaryMode: ExecutionBoundaryMode }) => string | null) | null = null
 
   private constructor(db: DatabaseSync) {
     this.db = db
@@ -1066,7 +969,7 @@ export class DomainService {
     this.storageAdmissions = admissions
   }
 
-  setExecutionPolicySupport(check: ((policy: { accessMode: 'read-only' | 'workspace-write'; requireFull: boolean; boundaryMode: 'whole-range' | 'native-tools' }) => string | null) | null): void {
+  setExecutionPolicySupport(check: ((policy: { harnessId: string; attendance: AttendanceMode; accessMode: 'read-only' | 'workspace-write'; requireFull: boolean; boundaryMode: ExecutionBoundaryMode }) => string | null) | null): void {
     this.executionPolicySupport = check
   }
 
@@ -1245,16 +1148,23 @@ export class DomainService {
     if (recovery) return result('recovery', `Project target requires recovery for application ${recovery.id}`)
     if (issue.dispatch.mode === 'require' && issue.dispatch.profileId !== profile.id) return result('profile_unavailable', 'Issue requires another Profile')
     if (profile.disabled) return result('profile_unavailable', 'Profile is disabled')
-    if (profile.harnessId !== DEFAULT_HARNESS_ID) return result('profile_unavailable', 'Phase 1 supports only the native DSH ACP harness')
+    const harness = getHarness(profile.harnessId)
+    if (!harness) return result('profile_unavailable', 'This harness is not supported')
     const config = resolveProfileConfig({}, profile)
     const capability = JSON.parse(config.configJson) as Record<string, unknown>
+    if (harness.protocol !== 'dsh' && (issue.accessMode === 'read-only' || issue.isolationRequirement === 'full')) {
+      return result('profile_unavailable', 'This CLI requires workspace-write on a trusted host')
+    }
+    if (['agy', 'codex'].includes(harness.protocol) && issue.attendance !== 'bounded-unattended') {
+      return result('profile_unavailable', `${harness.name} print mode requires bounded-unattended attendance`)
+    }
     if (capability.maxAccessMode === 'read-only' && issue.accessMode !== 'read-only') return result('profile_unavailable', 'Profile permits read-only work only')
     if (capability.maxAttendance === 'manual' && issue.attendance === 'bounded-unattended') return result('profile_unavailable', 'Profile requires manual attendance')
     if (capability.boundaryMode === 'native-tools' && (issue.accessMode === 'read-only' || issue.isolationRequirement === 'full')) {
       return result('profile_unavailable', 'Native tools require workspace-write on a trusted host')
     }
-    const unsupportedPolicy = this.executionPolicySupport?.({ accessMode: issue.accessMode ?? 'workspace-write',
-      requireFull: issue.isolationRequirement === 'full', boundaryMode: capability.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range' })
+    const unsupportedPolicy = this.executionPolicySupport?.({ harnessId: profile.harnessId, attendance: issue.attendance ?? 'manual', accessMode: issue.accessMode ?? 'workspace-write',
+      requireFull: issue.isolationRequirement === 'full', boundaryMode: harness.protocol !== 'dsh' ? 'trusted-host' : capability.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range' })
     if (unsupportedPolicy) return result('profile_unavailable', unsupportedPolicy)
     if (!this.dependenciesSatisfied(issue.dependsOn)) return result('dependency', 'Dependencies must be accepted and applied')
     const dispatch = this.getProjectDispatchState(issue.projectId)
@@ -1983,14 +1893,16 @@ export class DomainService {
     if (this.storageAdmissions !== null && this.storageAdmissionFailure(admission)) return null
     const config = resolveProfileConfig({}, profile)
     const configObject = JSON.parse(config.configJson) as Record<string, unknown>
+    const harness = getHarness(config.harnessId)
+    if (harness && harness.protocol !== 'dsh' && configObject.command === undefined) configObject.command = [...harness.command]
     if (configObject.maxAccessMode === 'read-only' && issue.accessMode !== 'read-only') return null
     if (configObject.maxAttendance === 'manual' && issue.attendance === 'bounded-unattended') return null
     if (configObject.boundaryMode === 'native-tools' && (issue.accessMode === 'read-only' || issue.isolationRequirement === 'full')) return null
     const snapshot: ExecutionSnapshot = {
-      schemaVersion: 1, harnessId: config.harnessId, adapterVersion: '0.1.7-alpha.2', config: configObject,
+      schemaVersion: 1, harnessId: config.harnessId, adapterVersion: harness?.protocol === 'dsh' ? '0.1.7-alpha.2' : CLI_ADAPTER_VERSION, config: configObject,
       accessMode: issue.accessMode ?? 'workspace-write', attendance: issue.attendance ?? 'manual',
       isolationRequirement: issue.isolationRequirement ?? 'trusted-host', capacityKey: config.providerRef,
-      boundaryMode: configObject.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range',
+      boundaryMode: harness?.protocol !== 'dsh' ? 'trusted-host' : configObject.boundaryMode === 'native-tools' ? 'native-tools' : 'whole-range',
       sourceSelection: { kind: this.getProject(issue.projectId).kind, baseRef: admission?.sourceRef ?? options.baseRef ?? null },
     }
     const now = nowIso()

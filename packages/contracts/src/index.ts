@@ -1,10 +1,12 @@
 /** Public Lachesis API contract. IDs are opaque and server generated. */
+export { HARNESSES, getHarness, DEFAULT_HARNESS_ID, CLI_ADAPTER_VERSION } from './harnesses.ts'
+export type { HarnessDefinition, ProfileCapabilities } from './harnesses.ts'
 export type Id = string
 export type ISODate = string
 export type WorkspaceKind = 'git' | 'files'
 export type AccessMode = 'read-only' | 'workspace-write'
 export type AttendanceMode = 'manual' | 'bounded-unattended'
-export type ExecutionBoundaryMode = 'whole-range' | 'native-tools'
+export type ExecutionBoundaryMode = 'whole-range' | 'native-tools' | 'trusted-host'
 
 /** Claim-time intent. Historical runs without this field have unknown full configuration. */
 export interface ExecutionSnapshot {

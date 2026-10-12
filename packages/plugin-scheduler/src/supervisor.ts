@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DEFAULT_STORAGE_POLICY, type Evidence, type Issue, type Run, type RunCheckpoint, type StorageAdmission } from '@lachesis/contracts'
+import { DEFAULT_STORAGE_POLICY, DEFAULT_HARNESS_ID, getHarness, type ExecutionBoundaryMode, type Evidence, type Issue, type Run, type RunCheckpoint, type StorageAdmission } from '@lachesis/contracts'
 import { DomainError, ErrorCode, type Claim, type DomainService } from '@lachesis/plugin-domain'
-import { ACP_REASONING_CONFIG_ID, RangeExitUnconfirmedError, RuntimeEnvironmentError, classifyRuntimeEnvironmentError, type DshAcpExecutor, type RunEvent, type RunHandle } from '@lachesis/plugin-runtime-dsh'
+import { ACP_REASONING_CONFIG_ID, RangeExitUnconfirmedError, RuntimeEnvironmentError, classifyRuntimeEnvironmentError, isManagedTerminationOutcome, type DshAcpExecutor, type RunEvent, type RunHandle } from '@lachesis/plugin-runtime-dsh'
 import { Workspace, prepareNativeSandboxDirectory } from '@lachesis/plugin-workspace'
 import { ApplicationError } from './errors.ts'
 import { visibleAssistantReply } from './response.ts'
@@ -139,7 +139,7 @@ export class RunSupervisor {
     if (closeError) throw closeError
   }
 
-  probeProfileCapabilities(providerRef: string, modelId: string, boundaryMode: 'whole-range' | 'native-tools' = 'whole-range'): Promise<{
+  probeProfileCapabilities(providerRef: string, modelId: string, boundaryMode: ExecutionBoundaryMode = 'whole-range', harnessId = DEFAULT_HARNESS_ID, harnessConfig: Record<string, unknown> = {}): Promise<{
     providerRef: string
     modelId: string
     reasoningOptions: Array<{ value: string; name: string }>
@@ -149,13 +149,13 @@ export class RunSupervisor {
       throw new ApplicationError('range_unconfirmed', 503, 'Worker exit is unconfirmed; restart Lachesis before probing again')
     }
     if (this.probes.size > 0) throw new ApplicationError('probe_busy', 409, 'A model capability probe is already running')
-    const probe = this.runProfileProbe(providerRef, modelId, boundaryMode)
+    const probe = this.runProfileProbe(providerRef, modelId, boundaryMode, harnessId, harnessConfig)
     this.probes.add(probe)
     void probe.finally(() => this.probes.delete(probe)).catch(() => {})
     return probe
   }
 
-  private async runProfileProbe(providerRef: string, modelId: string, boundaryMode: 'whole-range' | 'native-tools'): Promise<{
+  private async runProfileProbe(providerRef: string, modelId: string, boundaryMode: ExecutionBoundaryMode, harnessId: string, harnessConfig: Record<string, unknown>): Promise<{
     providerRef: string
     modelId: string
     reasoningOptions: Array<{ value: string; name: string }>
@@ -176,7 +176,9 @@ export class RunSupervisor {
       await Promise.all([mkdir(cwd, { recursive: true }), mkdir(dshHome, { recursive: true }), mkdir(tempRoot, { recursive: true })])
       await prepareNativeSandboxDirectory(box, dshHome, tempRoot)
       try {
-        await copyFile(join(this.dataRoot, 'dsh', 'cordis.patch.yml'), join(dshHome, 'cordis.patch.yml'))
+        if (harnessId === DEFAULT_HARNESS_ID) {
+          await copyFile(join(this.dataRoot, 'dsh', 'cordis.patch.yml'), join(dshHome, 'cordis.patch.yml'))
+        }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
@@ -184,14 +186,14 @@ export class RunSupervisor {
       const ocgKey = process.env.OCG_GATEWAY_KEY
       await this.workspace.ledger.assertHeld()
       handle = await this.runtime.start({
-        cwd, dshHome, provider: providerRef, model: modelId,
+        cwd, dshHome, provider: providerRef, model: modelId, harnessId, harnessConfig,
         sandbox: { mode: 'workspace-write', workspaceRoot: box, tempRoot, boundaryMode, accessMode: 'workspace-write', requireFull: false },
-        ...(ocgKey ? { env: { OCG_GATEWAY_KEY: ocgKey } } : {}),
+        ...(ocgKey && harnessId === DEFAULT_HARNESS_ID ? { env: { OCG_GATEWAY_KEY: ocgKey } } : {}),
         permissionMode: 'reject-once',
       })
       if (this.stopping) throw new ApplicationError('service_stopping', 503, 'Lachesis is stopping')
       const route = handle.route
-      if (!route || route.provider !== providerRef || route.model !== modelId) {
+      if (!route || route.provider !== providerRef || (modelId && route.model !== modelId)) {
         throw new Error('ACP did not confirm the selected provider and model')
       }
       const option = route.configOptions.find((item) => item.id === ACP_REASONING_CONFIG_ID && item.type === 'select')
@@ -199,7 +201,7 @@ export class RunSupervisor {
         ? option.options.flatMap((item) => 'options' in item ? item.options : [item])
           .map(({ value, name }) => ({ value, name }))
         : []
-      result = { providerRef, modelId, reasoningOptions }
+      result = { providerRef, modelId: route.model, reasoningOptions }
     } catch (error) {
       if (error instanceof RangeExitUnconfirmedError) {
         rangeExited = false
@@ -227,7 +229,7 @@ export class RunSupervisor {
     if (!rangeExited) throw new ApplicationError('range_unconfirmed', 503, 'Worker exit is unconfirmed; restart Lachesis before probing again')
     if (failure) {
       if (failure instanceof ApplicationError) throw failure
-      throw new ApplicationError('capability_probe_failed', 502, 'Could not inspect this provider and model through dsh ACP')
+      throw new ApplicationError('capability_probe_failed', 502, `Could not inspect ${getHarness(harnessId)?.name ?? harnessId}: ${errorText(failure)}`)
     }
     return result!
   }
@@ -344,9 +346,10 @@ export class RunSupervisor {
     this.domain.setStorageAdmissions(admissions)
   }
 
-  private async prepareDshHome(runId: string, privateHome = join(this.workspace.executionRoot, runId, 'box', 'state', 'home')): Promise<string> {
+  private async prepareDshHome(runId: string, privateHome = join(this.workspace.executionRoot, runId, 'box', 'state', 'home'), harnessId = DEFAULT_HARNESS_ID): Promise<string> {
     const home = privateHome
     await mkdir(home, { recursive: true })
+    if (harnessId !== DEFAULT_HARNESS_ID) return home
     // The operator can place provider configuration in the service-owned dsh home.
     // Each Run receives a snapshot, while session and conversation data stay isolated.
     try {
@@ -377,7 +380,7 @@ export class RunSupervisor {
         workspacePath: prepared.workspacePath,
         baseRef: prepared.baseRef,
       })
-      const home = await this.prepareDshHome(run.id, prepared.homePath)
+      const home = await this.prepareDshHome(run.id, prepared.homePath, run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID)
       await prepareNativeSandboxDirectory(join(prepared.executionPath!, 'box'), home, prepared.tmpPath!)
       const sandbox = { mode: 'workspace-write' as const,
         boundaryMode: run.executionSnapshot?.boundaryMode ?? 'whole-range',
@@ -400,7 +403,8 @@ export class RunSupervisor {
         }
       }
       if (this.stopping) throw new Error('Service stopped before worker startup')
-      let harnessConfigDigest: string | null = null
+      let harnessConfigDigest: string | null = run.executionSnapshot && run.executionSnapshot.harnessId !== DEFAULT_HARNESS_ID
+        ? createHash('sha256').update(JSON.stringify(run.executionSnapshot.config)).digest('hex') : null
       try { harnessConfigDigest = createHash('sha256').update(await readFile(join(home, 'cordis.patch.yml'))).digest('hex') }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
       this.domain.bindRunInput(worker, run.id, generation, {
@@ -409,10 +413,14 @@ export class RunSupervisor {
         captureGuarantee: project.kind === 'git' ? 'fixed-commit' : 'captured-bytes', boundAt: new Date().toISOString(),
       })
       if (this.runtime.checkReadiness) {
-        const readiness = await this.runtime.checkReadiness({ cwd: prepared.workspacePath, dshHome: home, sandbox })
+        const readiness = await this.runtime.checkReadiness({ cwd: prepared.workspacePath, dshHome: home, sandbox,
+          harnessId: run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID, harnessConfig: run.executionSnapshot?.config ?? {} })
         if (!readiness.ready) {
           const diagnostic = redact(readiness.diagnostic ?? 'The worker environment is not ready')
-          throw new RuntimeEnvironmentError(readiness.code ?? 'environment_unavailable', diagnostic)
+          if ((run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID) === DEFAULT_HARNESS_ID || readiness.code === 'host_unavailable') {
+            throw new RuntimeEnvironmentError(readiness.code ?? 'environment_unavailable', diagnostic)
+          }
+          throw new Error(diagnostic)
         }
       }
       if (this.stopping) throw new Error('Service stopped after readiness check')
@@ -421,12 +429,14 @@ export class RunSupervisor {
       const ocgKey = process.env.OCG_GATEWAY_KEY
       await this.workspace.ledger.assertHeld()
       handle = await this.runtime.start({
+        harnessId: run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID,
+        harnessConfig: run.executionSnapshot?.config ?? {},
         cwd: prepared.workspacePath,
         dshHome: home,
         provider: run.providerRef,
         model: run.modelId,
         ...(run.reasoningEffort ? { reasoningEffort: run.reasoningEffort } : {}),
-        ...(ocgKey ? { env: { OCG_GATEWAY_KEY: ocgKey } } : {}),
+        ...(ocgKey && (run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID) === DEFAULT_HARNESS_ID ? { env: { OCG_GATEWAY_KEY: ocgKey } } : {}),
         permissionMode: run.executionSnapshot?.attendance === 'bounded-unattended' ? 'allow-once' : 'defer',
         sandbox,
       })
@@ -454,6 +464,10 @@ export class RunSupervisor {
       await observed
       this.domain.recordRunEvent(worker, run.id, generation, 'run.process_exit', { rangeExited: outcome.rangeExited })
       if (!outcome.rangeExited) throw new Error('Worker process range did not exit')
+      if (outcome.state === 'failed' || outcome.error || (outcome.exitCode !== null && outcome.exitCode !== 0
+        && !(outcome.terminatedAfterPrompt && isManagedTerminationOutcome(outcome)))) {
+        throw new Error(outcome.error ?? `Worker exited unsuccessfully (${outcome.exitCode})`)
+      }
       // Confinement stopped the range, so whatever it managed to leave in the
       // workspace is untrusted and must never become a delivery.
       if (outcome.sandboxViolation) {
@@ -471,7 +485,7 @@ export class RunSupervisor {
       const finalResponse = redact(visibleAssistantReply(live.finalText.join(''))) || null
       const evidence: Evidence[] = [{
         kind: 'lifecycle',
-        label: 'dsh ACP process range exited',
+        label: `${getHarness(run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID)?.name ?? 'Worker'} process range exited`,
         outcome: 'passed',
         detail: `stopReason=${first.stopReason}`,
       }]
@@ -572,8 +586,9 @@ export class RunSupervisor {
         try {
           const question = this.domain.askQuestion(worker, run.id, generation, [{
             id: 'optionId',
-            text: 'Allow this dsh tool action?',
+            text: event.title ? `允许执行：${redact(event.title)}？` : '允许这次工具操作？',
             options: event.options.map((option) => option.optionId),
+            optionLabels: Object.fromEntries(event.options.map((option) => [option.optionId, redact(option.name)])),
             required: true,
           }])
           live.questions.set(question.id, {
@@ -609,11 +624,14 @@ export class RunSupervisor {
       baseRef: run.baseRef, files: manifest.files, manifestSha256: manifest.manifestSha256, reason: redact(reason) })
   }
 
-  async checkProjectReadiness(projectId: string, expectedVersion: number) {
+  async checkProjectReadiness(projectId: string, expectedVersion: number, profileId?: string) {
     if (this.stopping) throw new ApplicationError('service_stopping', 503, 'Lachesis is stopping')
     const before = this.domain.getProjectDispatchState(projectId)
     if (before.version !== expectedVersion) throw new ApplicationError('version_conflict', 409, 'Dispatch settings changed')
     const project = this.domain.getProject(projectId)
+    const profile = profileId ? this.domain.getProfile(profileId) : null
+    const harnessId = profile?.harnessId ?? DEFAULT_HARNESS_ID
+    const harnessConfig = profile ? JSON.parse(profile.configJson) as Record<string, unknown> : {}
     const runId = randomUUID()
     const task = (async () => {
       let rangeExited = true
@@ -626,15 +644,16 @@ export class RunSupervisor {
           runId, kind: project.kind, projectRoot: project.rootPath, targetBranch: project.targetBranch,
           ...(estimate.sourceRef ? { pinnedBaseRef: estimate.sourceRef } : {}),
         }))
-        const home = await this.prepareDshHome(runId, prepared.homePath)
+        const home = await this.prepareDshHome(runId, prepared.homePath, harnessId)
         await prepareNativeSandboxDirectory(join(prepared.executionPath!, 'box'), home, prepared.tmpPath!)
         const readiness = this.runtime.checkReadiness
-          ? await this.runtime.checkReadiness({ cwd: prepared.workspacePath, dshHome: home,
-            sandbox: { mode: 'workspace-write', workspaceRoot: join(prepared.executionPath!, 'box'), tempRoot: prepared.tmpPath!, accessMode: 'workspace-write', requireFull: false } })
+          ? await this.runtime.checkReadiness({ cwd: prepared.workspacePath, dshHome: home, harnessId, harnessConfig,
+            sandbox: { mode: 'workspace-write', workspaceRoot: join(prepared.executionPath!, 'box'), tempRoot: prepared.tmpPath!, accessMode: 'workspace-write', requireFull: false,
+              ...(harnessId === DEFAULT_HARNESS_ID ? {} : { boundaryMode: 'trusted-host' as const }) } })
           : { ready: false, code: 'readiness_unsupported', diagnostic: 'This executor does not implement environment checks' }
         if (this.stopping) throw new ApplicationError('service_stopping', 503, 'Lachesis stopped during the check')
         if (readiness.ready) this.domain.clearProjectEnvironment(worker, projectId, expectedVersion)
-        else this.domain.blockProjectEnvironment(worker, projectId, readiness.code ?? 'environment_unavailable', redact(readiness.diagnostic ?? 'Not ready'))
+        else if (harnessId === DEFAULT_HARNESS_ID || readiness.code === 'host_unavailable') this.domain.blockProjectEnvironment(worker, projectId, readiness.code ?? 'environment_unavailable', redact(readiness.diagnostic ?? 'Not ready'))
         return { readiness, dispatch: this.domain.getProjectDispatchState(projectId) }
       } catch (error) {
         if (error instanceof RangeExitUnconfirmedError) {

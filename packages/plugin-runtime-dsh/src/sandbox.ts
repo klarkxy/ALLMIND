@@ -582,7 +582,7 @@ export function classifySandboxOutcome(
   runnerFailureRules: readonly RunnerFailureRule[],
 ): RunSandboxVerdict | undefined {
   // native-tools has no outer denial dialect. Tool denials are not harness confinement.
-  if (facts.boundaryMode === 'native-tools') return undefined
+  if (facts.boundaryMode === 'native-tools' || facts.boundaryMode === 'trusted-host') return undefined
   if (facts.denialSignatures.length === 0 && runnerFailureRules.length === 0) return undefined
   const runner = classifyRunnerFailure(exitCode, stderr, runnerFailureRules)
   if (runner !== undefined) {

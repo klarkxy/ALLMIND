@@ -54,6 +54,7 @@ export interface PendingQuestionItem {
   text: string
   kind?: string
   options?: string[]
+  optionLabels?: Record<string, string>
   required?: boolean
 }
 

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { DEFAULT_HARNESS_ID, getHarness } from '@lachesis/contracts'
 import { Link, useParams } from 'react-router-dom'
 import { isConflict, profilesApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
@@ -74,6 +75,15 @@ export function ProfileDetailPage() {
   }
 
   const history = historyQuery.data ?? []
+  const harness = getHarness(profile.harnessId)
+  const isDsh = profile.harnessId === DEFAULT_HARNESS_ID
+  let config: Record<string, unknown> = {}
+  try {
+    const parsed: unknown = JSON.parse(profile.configJson)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config = parsed as Record<string, unknown>
+  } catch { /* Historical malformed configuration remains visible through its metadata. */ }
+  const command = Array.isArray(config.command) && config.command.every((part) => typeof part === 'string')
+    ? config.command as string[] : null
 
   return (
     <div className="mx-auto max-w-[1100px] px-5 py-5">
@@ -111,25 +121,32 @@ export function ProfileDetailPage() {
         <div>
           <Section title="行为配置" aria-label="行为配置">
             <dl className="kv">
-              <dt>供应商引用</dt>
-              <dd className="mono">{profile.providerRef}</dd>
+              <dt>执行器</dt>
+              <dd>{harness?.name ?? `不支持：${profile.harnessId}`}</dd>
+              {isDsh ? <>
+                <dt>供应商引用</dt>
+                <dd className="mono">{profile.providerRef}</dd>
+              </> : null}
               <dt>模型</dt>
-              <dd className="mono">{profile.modelId}</dd>
+              <dd className="mono">{profile.modelId || (isDsh ? '未记录' : 'CLI 默认')}</dd>
               <dt>思考强度</dt>
-              <dd className="mono">{profile.reasoningEffort ?? '供应商默认'}</dd>
+              <dd className="mono">{profile.reasoningEffort ?? (isDsh ? '供应商默认' : 'CLI 默认')}</dd>
               <dt>执行边界</dt>
-              <dd>{(() => {
-                if (profile.harnessId !== 'dsh-acp-0.1.7') return '其他执行器'
-                try { return JSON.parse(profile.configJson).boundaryMode === 'native-tools' ? '原生工具隔离（本机运行时受信任）' : '整进程隔离' }
-                catch { return '配置未记录' }
-              })()}</dd>
+              <dd>{harness && !isDsh ? '受信任的本机（trusted-host）'
+                : config.boundaryMode === 'native-tools' ? '原生工具隔离（本机运行时受信任）'
+                : config.boundaryMode === 'whole-range' ? '整进程隔离' : '配置未记录'}</dd>
+              {!isDsh && command ? <>
+                <dt>自定义命令</dt>
+                <dd className="mono break-all">{command.map((part) => JSON.stringify(part)).join(' ')}</dd>
+              </> : null}
             </dl>
             <p className="muted small mb-0">
               修改配置会产生新的修订，此后领取的实例使用新配置；已领取的实例保留各自冻结的配置。
             </p>
-            {profile.harnessId !== 'dsh-acp-0.1.7' ? (
-              <p className="muted small">这份配置使用其他执行器。当前只支持原生 DSH。</p>
+            {harness && !isDsh ? (
+              <p className="muted small">复用已安装 CLI 的本机登录。工作目录独立、进程由 Lachesis 管理；CLI 保留本机权限。</p>
             ) : null}
+            {harness && ['agy', 'codex'].includes(harness.protocol) ? <p className="muted small">{harness.name} 仅支持有界无人值守执行。</p> : null}
           </Section>
 
           <Section title="履历" count={history.length} aria-label="评价履历">

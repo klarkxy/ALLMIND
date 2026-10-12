@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { DEFAULT_HARNESS_ID, getHarness } from '@lachesis/contracts'
 import { Link } from 'react-router-dom'
 import { profilesApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
@@ -20,7 +21,7 @@ export function ProfilesPage() {
     <div className="mx-auto max-w-[1100px] px-5 py-5">
       <PageHeader
         title="执行配置"
-        description="谁来做任务：模型、供应商和思考强度。同一份配置可以同时跑多个执行，头像保持不变。"
+        description="谁来做任务：执行器、模型和思考强度。同一份配置可以同时跑多个执行，头像保持不变。"
         actions={
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             新建执行配置
@@ -53,7 +54,9 @@ export function ProfilesPage() {
                 <Avatar presetId={profile.avatarPresetId} size={36} label={profile.name} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13.5px] font-semibold text-foreground">{profile.name}</div>
-                  <div className="mt-0.5 truncate font-mono text-[11px] text-tertiary-foreground">{profile.providerRef} / {profile.modelId}</div>
+                  <div className="mt-0.5 truncate text-[11px] text-tertiary-foreground">
+                    {getHarness(profile.harnessId)?.name ?? `不支持：${profile.harnessId}`} / {profile.harnessId === DEFAULT_HARNESS_ID ? `${profile.providerRef} / ${profile.modelId}` : profile.modelId || 'CLI 默认'}
+                  </div>
                 </div>
                 {profile.disabled ? <span className="pill">已停用</span> : <span className="pill pill-strong">可用</span>}
               </div>

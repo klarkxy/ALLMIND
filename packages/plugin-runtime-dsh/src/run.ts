@@ -468,6 +468,7 @@ export class AcpRun implements RunHandle {
       requestId,
       sessionId: request.sessionId,
       toolCallId: request.toolCall.toolCallId,
+      ...(request.toolCall.title ? { title: redactText(request.toolCall.title).slice(0, 1000) } : {}),
       options,
     })
     return await new Promise<RequestPermissionResponse>((resolve) => {

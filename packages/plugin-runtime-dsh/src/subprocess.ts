@@ -3,8 +3,16 @@ import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalSandboxProvider from '@deepseek-ai/dsh-sandbox-local'
 import { type ConfinedArgv, type SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SubprocessHandle, SubprocessRuntime, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
+import type { SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
 import { access } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+
+/** The managed provider's intentional termination status, distinct from arbitrary root failure. */
+export function isManagedTerminationOutcome(outcome: SubprocessOutcome | undefined, platform: NodeJS.Platform = process.platform): boolean {
+  return outcome !== undefined && (platform === 'win32'
+    ? outcome.exitCode === 1 && outcome.signal === null
+    : outcome.exitCode === null && (outcome.signal === 'SIGTERM' || outcome.signal === 'SIGKILL'))
+}
 
 export async function requireNativeWindowsJob(): Promise<void> {
   if (process.platform !== 'win32') return
@@ -81,7 +89,7 @@ export class SubprocessHost {
 }
 
 /** dsh-subagent-acp teardown ladder over the public subprocess verbs. */
-export async function disposeAcpChild(child: SubprocessHandle, eofGraceMs: number, exitTimeoutMs = 13_000): Promise<void> {
+export async function disposeAcpChild(child: SubprocessHandle, eofGraceMs: number, exitTimeoutMs = 13_000, onTerminate?: () => void): Promise<void> {
   const failures: unknown[] = []
   try {
     child.stdin?.end()
@@ -95,6 +103,7 @@ export async function disposeAcpChild(child: SubprocessHandle, eofGraceMs: numbe
     failures.push(error)
   }
   if (exited) return
+  onTerminate?.()
   child.terminate()
   try {
     if (!await waitForRange(child, exitTimeoutMs)) {

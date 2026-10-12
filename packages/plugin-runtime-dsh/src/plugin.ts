@@ -1,6 +1,6 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { DshAcpRuntime } from './executor.ts'
+import { LocalHarnessRuntime } from './cli/runtime.ts'
 import { DSH_VERSION } from './types.ts'
 import type { DshAcpExecutor } from './types.ts'
 
@@ -14,19 +14,19 @@ export interface Config {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** The dsh ACP harness. Consumers read {@link LachesisHarnessDsh.executor}. */
+    /** Local harness dispatcher. The service key preserves DSH consumer compatibility. */
     'lachesis.harness.dsh': LachesisHarnessDsh
   }
 }
 
 /**
- * Exposes the dsh ACP harness.
+ * Exposes the local DSH and CLI harness dispatcher.
  *
  * The executor is built on first use so an embedder — the server or the tests —
  * can substitute a controlled executor before the scheduler starts a Run.
  * `version` is recorded, not resolved: the adapter
- * spawns the dsh CLI from the launch environment, and Phase 1 ships exactly
- * one supported harness. Draining live Runs stays with the scheduler, which
+ * keeps omitted harness selections on the pinned DSH adapter. Explicit catalog
+ * selections dispatch the corresponding local CLI. Draining stays with the scheduler, which
  * knows which ranges it must confirm exited.
  */
 export class LachesisHarnessDsh extends Service {
@@ -50,7 +50,7 @@ export class LachesisHarnessDsh extends Service {
 
   /** The ACP executor, created on first use. */
   get executor(): DshAcpExecutor {
-    this.built ??= new DshAcpRuntime({ bindProcessExit: this.config.bindProcessExit ?? false })
+    this.built ??= new LocalHarnessRuntime({ bindProcessExit: this.config.bindProcessExit ?? false })
     return this.built
   }
 

@@ -87,7 +87,7 @@ export function QuestionCard({
                   <SelectContent>
                     {item.options.map((option) => (
                       <SelectItem key={option} value={option}>
-                        {optionLabel(option)}
+                        {item.optionLabels?.[option] ?? optionLabel(option)}
                       </SelectItem>
                     ))}
                   </SelectContent>

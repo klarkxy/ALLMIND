@@ -7,6 +7,7 @@
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "useDefineForClassFields": true,
     "exactOptionalPropertyTypes": false,
     "types": ["vite/client"],
