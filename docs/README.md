@@ -1,86 +1,35 @@
 # Lachesis 文档索引
 
-最后更新：2026-10-02
+最后更新：2026-10-12
 
----
+## 定位与决策
 
-## 当前有效文档
+- [adr-0002-reviewable-agent-bridge.md](adr-0002-reviewable-agent-bridge.md)：**当前定位**。Lachesis 是持久化、可视化、可供人审查的 agent-bridge；主 Agent 负责编排、验收、集成与评价。含三入口（HTTP / MCP / CLI）、权限规则、参考资料与实施顺序。与其他文档冲突时以此为准。
+- [adr-0001-evaluation-attribution.md](adr-0001-evaluation-attribution.md)：评价与 Profile 归因规则（评价者已由 ADR 0002 扩展为主 Agent 或操作者）。
 
-### 核心定位和决策
-- **[why-lachesis.md](why-lachesis.md)** ⭐⭐⭐  
-  **为什么要做 Lachesis？和云 Agent 的核心区别是什么？**
-  - 四大支柱：自托管、Harness 中立、批量并发、交付冻结
-  - vs Devin / Cursor / Claude Code / Copilot Workspace
-  - 目标用户：企业内网、团队协作、敏感项目、成本敏感
+## 契约与设计
 
-- **[2026-10-01-decision-lachesis-minimal-system.md](2026-10-01-decision-lachesis-minimal-system.md)** ⭐⭐  
-  **最小系统设计决策（技术细节）**
-  - Harness vs Model 最新研究（GitHub 2026-06）
-  - 极简原则：只做「接工单 → 选 harness → 并发执行 → 返回交付」
-  - Week 1-2 实施计划
+- [runtime-contract.md](runtime-contract.md)：运行时契约。
+- [api-contract.md](api-contract.md)：HTTP API。集成、验证与应用部分将按 ADR 0002 移除。
+- [cli-harnesses.md](cli-harnesses.md)：CLI 执行器目录与边界。
+- [execution-storage-design-2026-10-04.md](execution-storage-design-2026-10-04.md)：执行目录与存储预算。
+- [refactor-phase1-design.md](refactor-phase1-design.md)：Phase 1 插件化重构设计。
+- [private-dsh-native-boundary-proposal-2026-10-04.md](private-dsh-native-boundary-proposal-2026-10-04.md)：DSH 原生工具边界。外层受限令牌路径将按 ADR 0002 移除。
 
-### 调研和参考
-- **[unattended-harness-survey-2026-10-01.md](unattended-harness-survey-2026-10-01.md)**  
-  同类产品调研（Omnigent、Superset、Vibe Kanban 等）
+## 调研
 
-- **[harness-neutral-plan-2026-10-01.md](harness-neutral-plan-2026-10-01.md)**  
-  Harness 中立方案技术细节（已搁置，可参考 B1-B5 技术点）
+- [unattended-harness-survey-2026-10-01.md](unattended-harness-survey-2026-10-01.md)：同类产品与无人值守调研。
+- [harness-neutral-plan-2026-10-01.md](harness-neutral-plan-2026-10-01.md)：多 harness 施工计划（搁置，技术细节可参考）。
 
-- **[runtime-contract.md](runtime-contract.md)**  
-  运行时契约设计
+## 验收记录
 
-- **[api-contract.md](api-contract.md)**  
-  API 设计
+- [phase1-acceptance-2026-10-04.md](phase1-acceptance-2026-10-04.md)、[phase1-acceptance-history-2026-10-04.md](phase1-acceptance-history-2026-10-04.md)
+- [program-repair-acceptance-2026-09-25.md](program-repair-acceptance-2026-09-25.md)、[reading-ledger-real-run-2026-09-24.md](reading-ledger-real-run-2026-09-24.md)、[repair-and-concurrency-plan-2026-09-24.md](repair-and-concurrency-plan-2026-09-24.md)
+- [acceptance-2026-09-24.md](acceptance-2026-09-24.md)、[coverage-matrix.md](coverage-matrix.md)（早期，仅供参考）
 
-### 历史验收
-- **[acceptance-2026-09-24.md](acceptance-2026-09-24.md)**  
-  早期验收标准（已过时，仅供参考）
+## 已归档
 
----
+`archive/` 中的文档已被取代，不要据此实施：
 
-## 已归档文档
-
-以下文档已移至 `archive/`，内容已过时，**不要**按这些文档实施：
-
-- ❌ `orchestration-layer-design.md` — 过度设计了协调层
-- ❌ `why-not-existing-frameworks.md` — 讨论方向不符合最小系统
-
----
-
-## 阅读指南
-
-### 如果你想了解「为什么做 Lachesis」
-1. **必读**：`why-lachesis.md` ⭐
-2. 补充：`unattended-harness-survey-2026-10-01.md`（同类产品对比）
-
-### 如果你想开始实施
-1. **必读**：`2026-10-01-decision-lachesis-minimal-system.md` ⭐
-2. 参考：`harness-neutral-plan-2026-10-01.md`（技术细节）
-3. 参考：`runtime-contract.md`、`api-contract.md`
-
-### 如果你想了解同类产品
-1. 读：`unattended-harness-survey-2026-10-01.md`
-
----
-
-## 重要提醒
-
-⚠️ **只有「当前有效文档」里的内容是可信的**  
-⚠️ **archive/ 里的文档已过时，不要按它们实施**  
-⚠️ **如有冲突，以 `why-lachesis.md` 和 `2026-10-01-decision-lachesis-minimal-system.md` 为准**
-
----
-
-## 核心原则（2026-10-02 最新）
-
-**Lachesis 只做一件事**：
-- 工单调度系统 + 多 harness 执行
-- 提交工单 → 选 harness → 并发执行 → 返回交付物
-
-**Lachesis 不管**：
-- ❌ 谁验收
-- ❌ 什么时候 apply
-- ❌ apply 到哪里
-- ❌ 条件验证规则
-
-**这些都是调用方（人/主 agent/CI）的策略，不是 Lachesis 的职责。**
+- `why-lachesis.md`、`2026-10-01-decision-lachesis-minimal-system.md`：「企业级自托管工单系统」定位，被 ADR 0002 取代。
+- `orchestration-layer-design.md`、`why-not-existing-frameworks.md`：早期协调层讨论。
