@@ -114,3 +114,61 @@ Authorization: Bearer TOKEN
 ```
 
 `PROJECT_ID` must be one of the token's projects. This example needs `issue.read`.
+
+## Agent tools
+
+External main agents have three entry points over one tool set: the HTTP route
+`POST /api/v1/agent/<tool>`, the Streamable HTTP MCP endpoint `/mcp`, and the
+`lachesis` CLI (`apps/cli`, also reachable as `pnpm lachesis`). All three call
+the same `AgentTools` facade in the server, which validates input against the
+shared table `AGENT_TOOLS` in `@lachesis/contracts/agent-tools` and composes the
+ordinary operations above. Only the server process touches the data directory;
+MCP and CLI are stateless HTTP clients.
+
+The agent token is the zero-config credential for these entry points. The
+server creates `<dataRoot>/agent-token` on first start (32 random bytes,
+base64url, mode `0o600`) and accepts `Authorization: Bearer <agent-token>` on
+every route, authenticating as the actor `local-agent`. Scoped tokens also work
+on agent and MCP routes; their per-operation permissions apply inside each
+tool. Browser-only endpoints (tokens, shutdown, capability probes) still reject
+non-browser actors.
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| `list_projects` | — | `{ items: { id, name, kind, rootPath, targetBranch }[] }` |
+| `list_profiles` | — | `{ items: { id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision }[] }` |
+| `dispatch` | `{ requestId, project, title, description, acceptanceCriteria? [], profileId?, profileMode?, dependsOn?, ownedPaths?, attendance? 'manual' }` | `{ issueId, status, version }`; `project` is a project id or an absolute path inside a registered project root; `profileMode` defaults to `'require'` with `profileId` else `'auto'`; `requestId` is the idempotency key |
+| `wait` | `{ issueId, timeoutSec? 30 (0–600) }` | `AgentStatus`; returns as soon as the issue finishes or needs input, else polls; `timedOut` means still running |
+| `check` | `{ issueId }` | `AgentStatus`, non-blocking |
+| `get_result` | `{ issueId, deliveryId?, path? }` | `{ deliveryId, runId, profileId, summary, finalResponse, files, evidence, baseRef, createdAt }` of the latest delivery, or a file review with `path`; `no_delivery` when none |
+| `get_transcript` | `{ issueId, runId?, after?, limit? 50 }` | durable event page of the current or named run |
+| `answer` | `{ issueId, questionId, answers }` | resolves a pending permission/question; `answers` maps item ids to option ids (e.g. `{ "optionId": "allow" }`) |
+| `send` | `{ issueId, text }` | `{ commentId }`; reaches a live run or the next run's first prompt |
+| `rework` | `{ issueId, instructions, expectedVersion? }` | failed → comment + retry; `awaiting_review`/`accepted` → rework run from the relevant delivery; else `not_reworkable` |
+| `accept` | `{ issueId, deliveryId?, expectedVersion? }` | accepts the latest delivery of the current run |
+| `evaluate` | `{ issueId, score 1–5, comment?, runId?, deliveryId?, expectedVersion? }` | scores the accepted or latest delivery's run |
+| `cancel` | `{ issueId, expectedVersion? }` | requests cancellation |
+
+`expectedVersion` is optional everywhere; the server reads the current issue
+version when it is omitted.
+
+`AgentStatus` is `{ issueId, title, status, version, done, needsInput, timedOut,
+currentRunId, latestDelivery: { deliveryId, runId, summary, fileCount } | null,
+pendingQuestions: { questionId, runId, items: { id, text, options,
+optionLabels }[] }[] }`. `done` means `awaiting_review`, `accepted`, `failed`,
+`cancelled` or `recovery_required`; `needsInput` means an unanswered question
+on the current run; `pendingQuestions` lists unanswered questions only.
+
+The MCP endpoint at `POST /mcp` registers exactly the tools above. It requires
+a Bearer credential (agent token or scoped token) and answers with
+`{ data }` or `isError` carrying `{ error: { code, message } }`. The CLI is a
+thin client: `lachesis <tool> [issueId] [--kebab-flags] [--input JSON |
+--input-file PATH|-]`, with tool names in snake or kebab case, flags derived
+from each input schema, `lachesis help` for usage, and `lachesis mcp` as a
+stdio-to-`/mcp` shim for stdio-only hosts. The CLI discovers the service from
+`LACHESIS_URL` (default `http://127.0.0.1:$LACHESIS_PORT`, port 47831) and the
+token from `LACHESIS_TOKEN` or `<dataRoot>/agent-token` (`LACHESIS_DATA_DIR`,
+default `<repoRoot>/.lachesis`). `dispatch` without `--request-id` generates
+one and prints it. Exit codes: `0` success (result JSON on stdout), `1` API
+error (`{ "error": ... }` on stderr), `2` usage error, `3` service unreachable
+or missing token.

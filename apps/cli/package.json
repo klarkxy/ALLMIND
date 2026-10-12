@@ -1,0 +1,22 @@
+{
+  "name": "@lachesis/cli",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The lachesis command line client for the agent tool surface",
+  "bin": {
+    "lachesis": "dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@lachesis/contracts": "workspace:*",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.0"
+  }
+}

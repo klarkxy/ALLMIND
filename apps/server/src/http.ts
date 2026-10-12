@@ -1,8 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { DomainError } from '@lachesis/plugin-domain'
 import { WorkspaceError } from '@lachesis/plugin-workspace'
+import type { AgentTools } from './agent.js'
 import { ApplicationError, type LachesisApplication } from './application.js'
-import { AuthError, type AuthStore } from './auth.js'
+import { AuthError, localOperator, type AuthStore } from './auth.js'
 
 interface Route {
   method: string
@@ -83,7 +84,7 @@ async function bodyOf(req: IncomingMessage): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>
 }
 
-function errorResponse(error: unknown): { status: number; body: unknown } {
+export function errorResponse(error: unknown): { status: number; body: unknown } {
   if (error instanceof AuthError || error instanceof ApplicationError) {
     return { status: error.status, body: { error: { code: error.code, message: error.message } } }
   }
@@ -104,11 +105,22 @@ export async function handleHttpApi(
   res: ServerResponse,
   auth: AuthStore,
   app: LachesisApplication,
+  tools: AgentTools,
   onError: (error: unknown) => void,
 ): Promise<void> {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost')
     const pathname = url.pathname
+    const agentMatch = /^\/api\/v1\/agent\/(?<tool>[a-z_]+)$/.exec(pathname)
+    if (req.method === 'POST' && agentMatch?.groups?.tool) {
+      // Bearer callers are the local agent or a scoped token; a same-origin
+      // loopback page is the operator. Token permissions are enforced inside
+      // each composed operation rather than at this shared route.
+      const actor = req.headers.authorization !== undefined ? auth.authenticateToken(req) : localOperator(req)
+      const data = await tools.call(agentMatch.groups.tool, await bodyOf(req), actor)
+      respond(res, 200, { data })
+      return
+    }
     const reviewMatch = /^\/api\/v1\/deliveries\/([^/]+)\/review$/.exec(pathname)
     if (req.method === 'GET' && reviewMatch) {
       const actor = auth.authenticate(req, 'delivery.read')

@@ -1,0 +1,276 @@
+import { randomUUID } from 'node:crypto'
+import { realpath } from 'node:fs/promises'
+import { isAbsolute, relative } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { AGENT_TOOLS } from '@lachesis/contracts/agent-tools'
+import type { Issue, Project } from '@lachesis/contracts'
+import type { IssueComment, IssueDetail } from '@lachesis/plugin-domain'
+import { ZodError } from 'zod'
+import { ApplicationError, type LachesisApplication } from './application.js'
+import type { Actor as AuthActor } from './auth.js'
+
+const DONE: ReadonlySet<string> = new Set(['awaiting_review', 'accepted', 'failed', 'cancelled', 'recovery_required'])
+
+export interface AgentStatus {
+  issueId: string
+  title: string
+  status: Issue['status']
+  version: number
+  done: boolean
+  needsInput: boolean
+  timedOut: boolean
+  currentRunId: string | null
+  latestDelivery: { deliveryId: string; runId: string; summary: string; fileCount: number } | null
+  pendingQuestions: Array<{
+    questionId: string
+    runId: string
+    items: Array<{
+      id: string
+      text: string
+      options: string[] | undefined
+      optionLabels: Record<string, string> | undefined
+    }>
+  }>
+}
+
+/**
+ * The agent-facing tool surface. Every tool validates its input against the
+ * shared AGENT_TOOLS table and composes the existing application operations, so
+ * scope and permission guards and all domain logic stay in one place.
+ */
+export class AgentTools {
+  constructor(private readonly app: LachesisApplication) {}
+
+  private invoke(operation: string, input: Record<string, unknown>, actor: AuthActor, idempotencyKey: string | null = null): Promise<unknown> {
+    return this.app.invoke(operation, input, { actor, idempotencyKey })
+  }
+
+  private async detail(actor: AuthActor, issueId: string): Promise<IssueDetail> {
+    return await this.invoke('issue.get', { issueId }, actor) as IssueDetail
+  }
+
+  async call(name: string, rawInput: unknown, actor: AuthActor): Promise<unknown> {
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === name)
+    if (!tool) throw new ApplicationError('unknown_tool', 404, `Unknown agent tool: ${name}`)
+    let input: Record<string, unknown>
+    try {
+      input = tool.input.parse(rawInput ?? {}) as Record<string, unknown>
+    } catch (error) {
+      if (error instanceof ZodError) {
+        const summary = error.issues.slice(0, 3)
+          .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')
+        throw new ApplicationError('invalid_input', 400, `Invalid ${tool.name} input: ${summary}`)
+      }
+      throw error
+    }
+    switch (tool.name) {
+      case 'list_projects': {
+        const page = await this.invoke('project.list', {}, actor) as { items: Project[] }
+        return { items: page.items.map(({ id, name, kind, rootPath, targetBranch }) => ({ id, name, kind, rootPath, targetBranch })) }
+      }
+      case 'list_profiles': {
+        const page = await this.invoke('profile.list', {}, actor) as { items: Array<Record<string, unknown>> }
+        return { items: page.items.map(({ id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision }) =>
+          ({ id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision })) }
+      }
+      case 'dispatch': return this.dispatch(input, actor)
+      case 'wait': return this.wait(actor, input.issueId as string, input.timeoutSec as number)
+      case 'check': return this.wait(actor, input.issueId as string, 0)
+      case 'get_result': return this.getResult(input, actor)
+      case 'get_transcript': return this.getTranscript(input, actor)
+      case 'answer': return this.answer(input, actor)
+      case 'send': {
+        const comment = await this.invoke('issue.comment', { issueId: input.issueId, text: input.text }, actor) as IssueComment
+        return { commentId: comment.id }
+      }
+      case 'rework': return this.rework(input, actor)
+      case 'accept': return this.accept(input, actor)
+      case 'evaluate': return this.evaluate(input, actor)
+      case 'cancel': {
+        const issue = (await this.detail(actor, input.issueId as string)).issue
+        return this.invoke('issue.cancel',
+          { issueId: issue.id, expectedIssueVersion: input.expectedVersion ?? issue.version }, actor)
+      }
+    }
+  }
+
+  private async dispatch(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const { items } = await this.invoke('project.list', {}, actor) as { items: Project[] }
+    let project = items.find((candidate) => candidate.id === input.project)
+    if (!project && typeof input.project === 'string' && isAbsolute(input.project)) {
+      const target = await realpath(input.project).catch(() => null)
+      if (target) {
+        const key = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value
+        for (const candidate of items) {
+          const root = await realpath(candidate.rootPath).catch(() => null)
+          if (!root) continue
+          const rel = relative(key(root), key(target))
+          // Registered projects can never overlap, so at most one contains the path.
+          if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) {
+            project = candidate
+            break
+          }
+        }
+      }
+    }
+    if (!project) {
+      throw new ApplicationError('project_not_found', 404, `No registered project matches '${String(input.project)}'`)
+    }
+    const profileId = typeof input.profileId === 'string' ? input.profileId : undefined
+    const mode = (input.profileMode as 'require' | 'auto' | undefined) ?? (profileId ? 'require' : 'auto')
+    if (mode === 'require' && !profileId) {
+      throw new ApplicationError('invalid_input', 400, 'profileMode "require" needs a profileId')
+    }
+    const issue = await this.invoke('issue.create', {
+      projectId: project.id,
+      title: input.title,
+      description: input.description,
+      acceptanceCriteria: input.acceptanceCriteria,
+      dispatch: { mode, profileId: mode === 'require' ? profileId : null },
+      ...(input.dependsOn ? { dependsOn: input.dependsOn } : {}),
+      ...(input.ownedPaths ? { ownedPaths: input.ownedPaths } : {}),
+      requesterRef: actor.id,
+      clientRequestId: input.requestId,
+      attendance: input.attendance,
+    }, actor, input.requestId as string) as Issue
+    return { issueId: issue.id, status: issue.status, version: issue.version }
+  }
+
+  private snapshot(detail: IssueDetail): AgentStatus {
+    const issue = detail.issue
+    const latest = detail.deliveries.at(-1) ?? null
+    return {
+      issueId: issue.id,
+      title: issue.title,
+      status: issue.status,
+      version: issue.version,
+      done: DONE.has(issue.status),
+      needsInput: detail.questions.length > 0 || issue.status === 'needs_input',
+      timedOut: false,
+      currentRunId: issue.currentRunId,
+      latestDelivery: latest
+        ? { deliveryId: latest.id, runId: latest.runId, summary: latest.summary, fileCount: latest.files.length }
+        : null,
+      pendingQuestions: detail.questions.map((question) => ({
+        questionId: question.id,
+        runId: question.runId,
+        items: question.questions.map((item) => ({
+          id: item.id, text: item.text, options: item.options, optionLabels: item.optionLabels,
+        })),
+      })),
+    }
+  }
+
+  /**
+   * Polls issue.get — each poll is an ordinary tracked invoke, but the loop
+   * itself is not, so a 600 s wait never delays service shutdown. When the app
+   * is stopping the next poll rejects with service_stopping.
+   */
+  private async wait(actor: AuthActor, issueId: string, timeoutSec: number): Promise<AgentStatus> {
+    const deadline = Date.now() + timeoutSec * 1000
+    for (;;) {
+      const status = this.snapshot(await this.detail(actor, issueId))
+      if (status.done || status.needsInput) return status
+      if (Date.now() >= deadline) return { ...status, timedOut: timeoutSec > 0 }
+      await delay(500)
+    }
+  }
+
+  private async getResult(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const detail = await this.detail(actor, input.issueId as string)
+    const deliveryId = (input.deliveryId as string | undefined) ?? detail.deliveries.at(-1)?.id
+    if (!deliveryId) throw new ApplicationError('no_delivery', 409, 'This issue has no delivery yet')
+    const delivery = detail.deliveries.find((candidate) => candidate.id === deliveryId)
+    if (!delivery) throw new ApplicationError('not_found', 404, 'Delivery does not belong to this issue')
+    if (input.path !== undefined) {
+      return this.app.reviewDeliveryFile(actor, delivery.id, input.path as string)
+    }
+    const run = detail.runs.find((candidate) => candidate.id === delivery.runId)
+    return {
+      deliveryId: delivery.id,
+      runId: delivery.runId,
+      profileId: delivery.profileId,
+      summary: delivery.summary,
+      finalResponse: delivery.finalResponse,
+      files: delivery.files,
+      evidence: delivery.evidence,
+      baseRef: run?.baseRef ?? null,
+      createdAt: delivery.createdAt,
+    }
+  }
+
+  private async getTranscript(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const detail = await this.detail(actor, input.issueId as string)
+    const runId = (input.runId as string | undefined) ?? detail.issue.currentRunId ?? detail.runs.at(-1)?.id
+    if (!runId || !detail.runs.some((run) => run.id === runId)) {
+      throw new ApplicationError('not_found', 404, 'No such run on this issue')
+    }
+    return this.invoke('run.events', {
+      runId,
+      ...(typeof input.after === 'string' ? { after: input.after } : {}),
+      limit: input.limit,
+    }, actor)
+  }
+
+  private async answer(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const detail = await this.detail(actor, input.issueId as string)
+    const question = detail.questions.find((candidate) => candidate.id === input.questionId)
+    if (!question) throw new ApplicationError('question_not_found', 404, 'No pending question with that id on this issue')
+    return this.invoke('question.answer', {
+      runId: question.runId, questionId: question.id, answers: input.answers,
+    }, actor)
+  }
+
+  private async rework(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const detail = await this.detail(actor, input.issueId as string)
+    const issue = detail.issue
+    const expectedIssueVersion = input.expectedVersion ?? issue.version
+    if (issue.status === 'failed') {
+      await this.invoke('issue.comment', { issueId: issue.id, text: input.instructions }, actor)
+      return this.invoke('issue.retry', { issueId: issue.id, expectedIssueVersion }, actor)
+    }
+    const delivery = issue.status === 'awaiting_review'
+      ? [...detail.deliveries].reverse().find((candidate) => candidate.runId === issue.currentRunId)
+      : issue.status === 'accepted'
+        ? detail.deliveries.find((candidate) => candidate.id === issue.acceptedDeliveryId)
+        : undefined
+    if (!delivery) {
+      if (issue.status === 'awaiting_review' || issue.status === 'accepted') {
+        throw new ApplicationError('no_delivery', 409, 'This issue has no delivery to rework from')
+      }
+      throw new ApplicationError('not_reworkable', 409, `An issue with status '${issue.status}' cannot be reworked`)
+    }
+    return this.invoke('issue.rework', {
+      issueId: issue.id, deliveryId: delivery.id, instructions: input.instructions, expectedIssueVersion,
+    }, actor)
+  }
+
+  private async accept(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const detail = await this.detail(actor, input.issueId as string)
+    const deliveryId = (input.deliveryId as string | undefined) ??
+      [...detail.deliveries].reverse().find((candidate) => candidate.runId === detail.issue.currentRunId)?.id
+    if (!deliveryId) throw new ApplicationError('no_delivery', 409, 'This issue has no delivery from the current run')
+    return this.invoke('issue.accept', {
+      issueId: detail.issue.id, deliveryId,
+      expectedIssueVersion: input.expectedVersion ?? detail.issue.version,
+    }, actor)
+  }
+
+  private async evaluate(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const detail = await this.detail(actor, input.issueId as string)
+    const issue = detail.issue
+    const deliveryId = (input.deliveryId as string | undefined) ?? issue.acceptedDeliveryId ?? detail.deliveries.at(-1)?.id ?? null
+    const runId = (input.runId as string | undefined) ??
+      (deliveryId ? detail.deliveries.find((candidate) => candidate.id === deliveryId)?.runId : undefined) ??
+      issue.currentRunId
+    if (!runId) throw new ApplicationError('not_evaluatable', 409, 'This issue has no run to evaluate')
+    return this.invoke('issue.evaluate', {
+      issueId: issue.id,
+      runId,
+      ...(deliveryId ? { deliveryId } : {}),
+      score: input.score,
+      ...(typeof input.comment === 'string' ? { comment: input.comment } : {}),
+      expectedIssueVersion: input.expectedVersion ?? issue.version,
+    }, actor, randomUUID())
+  }
+}

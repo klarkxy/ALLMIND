@@ -4,7 +4,7 @@ import type { IncomingMessage } from 'node:http'
 import { join } from 'node:path'
 
 export interface Actor {
-  kind: 'browser' | 'token'
+  kind: 'browser' | 'token' | 'agent'
   id: string
   projectIds: string[] | null
   permissions: string[] | null
@@ -100,13 +100,22 @@ export class AuthError extends Error {
   }
 }
 
+const AGENT_ACTOR: Actor = {
+  kind: 'agent',
+  id: 'local-agent',
+  projectIds: null,
+  permissions: null,
+}
+
 export class AuthStore {
   private readonly path: string
   private readonly data: AuthData
+  private readonly agentToken: string
 
   constructor(dataRoot: string) {
     mkdirSync(dataRoot, { recursive: true })
     this.path = join(dataRoot, 'auth.json')
+    this.agentToken = this.loadAgentToken(join(dataRoot, 'agent-token'))
     if (existsSync(this.path)) {
       const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as AuthData | AuthDataV1
       if (parsed.version === 2) {
@@ -125,6 +134,23 @@ export class AuthStore {
     }
   }
 
+  /**
+   * The zero-config credential for local agent entry points (HTTP, MCP, CLI).
+   * It lives next to the database so only whoever can read the data directory —
+   * the same trust level as the service itself — can use it.
+   */
+  private loadAgentToken(path: string): string {
+    if (existsSync(path)) {
+      const token = readFileSync(path, 'utf8').trim()
+      if (token) return token
+    }
+    const token = randomBytes(32).toString('base64url')
+    const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
+    writeFileSync(temporary, token, { mode: 0o600 })
+    renameSync(temporary, path)
+    return token
+  }
+
   private save(): void {
     const temporary = `${this.path}.${randomBytes(6).toString('hex')}.tmp`
     writeFileSync(temporary, JSON.stringify(this.data, null, 2), { mode: 0o600 })
@@ -134,7 +160,10 @@ export class AuthStore {
   authenticate(req: IncomingMessage, permission: string, projectId?: string): Actor {
     if (req.headers.authorization !== undefined) {
       const actor = this.authenticateToken(req)
-      if (actor.permissions === null || (!actor.permissions.includes(permission) && !actor.permissions.includes('*'))) {
+      // The local agent token is trusted for every route permission; browser-only
+      // endpoints still reject it downstream on actor kind.
+      if (actor.kind !== 'agent' &&
+        (actor.permissions === null || (!actor.permissions.includes(permission) && !actor.permissions.includes('*')))) {
         throw new AuthError('permission_denied', 403, 'This token cannot perform the requested action')
       }
       if (projectId && actor.projectIds !== null && !actor.projectIds.includes(projectId)) {
@@ -148,7 +177,10 @@ export class AuthStore {
   authenticateToken(req: IncomingMessage): Actor {
     const header = req.headers.authorization
     if (!header?.startsWith('Bearer ')) throw new AuthError('authentication_required', 401, 'Provide a bearer token')
-    const hash = sha(header.slice(7))
+    const bearer = header.slice(7)
+    const hash = sha(bearer)
+    // Compare hashes so the agent token length is never observable.
+    if (equal(sha(this.agentToken), hash)) return AGENT_ACTOR
     const token = this.data.tokens.find((item) => equal(item.hash, hash))
     if (!token) throw new AuthError('invalid_token', 401, 'The access token is invalid')
     return { kind: 'token', id: token.id, projectIds: token.projectIds, permissions: token.permissions }

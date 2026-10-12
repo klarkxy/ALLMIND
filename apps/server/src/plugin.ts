@@ -5,9 +5,11 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
 import { closeDataRoot } from '@lachesis/plugin-domain'
+import { AgentTools } from './agent.js'
 import { AuthError, AuthStore, localOperator } from './auth.js'
 import { LachesisApplication } from './application.js'
 import { handleHttpApi } from './http.js'
+import { createMcpHttpHandler, type McpActor, type McpHttpHandler } from './mcp.js'
 
 export interface Config {
   staticRoot: string
@@ -123,16 +125,30 @@ export default class LachesisServer extends Service {
       release: () => closeDataRoot(domain, lease),
     })
     const routes: Array<() => void> = []
+    const closes: Array<() => Promise<void>> = []
     const cleanup = async () => {
       let failure: unknown
       for (const unregister of routes.splice(0).reverse()) {
         try { unregister() } catch (error) { failure ??= error }
+      }
+      for (const close of closes.splice(0)) {
+        try { await close() } catch (error) { failure ??= error }
       }
       try { await app.close() } catch (error) { failure ??= error }
       if (failure !== undefined) throw failure
     }
     try {
     const auth = new AuthStore(lease.dataRoot)
+    const tools = new AgentTools(app)
+    const mcp: McpHttpHandler = createMcpHttpHandler({
+      authenticate: (req): McpActor => {
+        const actor = auth.authenticateToken(req)
+        if (actor.kind === 'browser') throw new AuthError('permission_denied', 403, 'MCP requires an agent or token credential')
+        return actor as McpActor
+      },
+      call: (name, input, actor) => tools.call(name, input, actor),
+    })
+    closes.push(() => mcp.close())
     const health = this.ctx.webServer.register({
       kind: 'exact',
       path: '/api/v1/health',
@@ -186,7 +202,7 @@ export default class LachesisServer extends Service {
             setImmediate(() => process.emit('SIGTERM'))
             return
           }
-          await handleHttpApi(req, res, auth, app, (error) => {
+          await handleHttpApi(req, res, auth, app, tools, (error) => {
             this.ctx.logger.error(error instanceof Error ? error : new Error(String(error)))
           })
         } catch (error) {
@@ -200,6 +216,12 @@ export default class LachesisServer extends Service {
       },
     })
     routes.push(api)
+    const mcpRoute = this.ctx.webServer.register({
+      kind: 'exact',
+      path: '/mcp',
+      handler: (req, res) => mcp.handle(req, res),
+    })
+    routes.push(mcpRoute)
     const fallback = this.ctx.webServer.registerFallback((req, res) => serveWeb(this.config.staticRoot, req, res))
     routes.push(fallback)
     app.start()

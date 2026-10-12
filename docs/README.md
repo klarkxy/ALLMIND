@@ -10,7 +10,8 @@
 ## 契约与设计
 
 - [runtime-contract.md](runtime-contract.md)：运行时契约。
-- [api-contract.md](api-contract.md)：HTTP API。集成、验证与应用部分将按 ADR 0002 移除。
+- [api-contract.md](api-contract.md)：HTTP API 与 Agent 工具（HTTP / MCP / CLI）。集成、验证与应用部分将按 ADR 0002 移除。
+- [../skills/lachesis/SKILL.md](../skills/lachesis/SKILL.md)：给主 Agent 的使用说明（skill）。
 - [cli-harnesses.md](cli-harnesses.md)：CLI 执行器目录与边界。
 - [execution-storage-design-2026-10-04.md](execution-storage-design-2026-10-04.md)：执行目录与存储预算。
 - [refactor-phase1-design.md](refactor-phase1-design.md)：Phase 1 插件化重构设计。
