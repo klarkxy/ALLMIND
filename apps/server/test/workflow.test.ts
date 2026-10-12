@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import type { Application, Issue, Profile, Project } from '@lachesis/contracts'
-import { DEFAULT_STORAGE_POLICY } from '@lachesis/contracts'
+import type { Issue, Profile, Project } from '@lachesis/contracts'
 import type { DshAcpExecutor, RunEvent, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
 import { LachesisApplication } from '../src/application.ts'
 
@@ -94,7 +93,7 @@ test('ACP text split across events cannot persist an environment credential in l
   }
 })
 
-test('Issue executes in an isolated directory, freezes, integrates, and applies only on request', async () => {
+test('Issue executes in an isolated directory, freezes, and never writes the project target', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lachesis-server-workflow-'))
   const projectRoot = join(root, 'project')
   await mkdir(projectRoot)
@@ -132,26 +131,15 @@ test('Issue executes in an isolated directory, freezes, integrates, and applies 
     await assert.rejects(readFile(join(projectRoot, 'result.txt')))
     const accepted = await invoke('issue.accept', { issueId: issue.id, deliveryId: detail.deliveries[0]!.id,
       expectedIssueVersion: detail.issue.version }) as Issue
-    const candidate = await invoke('application.prepare', { issueId: issue.id, deliveryId: detail.deliveries[0]!.id,
-      expectedIssueVersion: accepted.version }, 'integration-1') as Application
-    assert.equal(candidate.status, 'ready')
-    app.domain.saveStoragePolicy({ kind: 'operator', id: browser.id }, { ...DEFAULT_STORAGE_POLICY, maxManagedBytes: 0 })
-    const replay = await invoke('application.prepare', { issueId: issue.id, deliveryId: detail.deliveries[0]!.id,
-      expectedIssueVersion: accepted.version }, 'integration-1') as Application
-    assert.equal(replay.id, candidate.id)
-    assert.equal(replay.status, 'ready', 'a confirmed receipt does not need fresh disk admission')
-    await assert.rejects(invoke('application.prepare', { issueId: issue.id, deliveryId: detail.deliveries[0]!.id,
-      expectedIssueVersion: accepted.version + 1 }, 'integration-1'), /different body/)
-    app.domain.saveStoragePolicy({ kind: 'operator', id: browser.id }, { ...DEFAULT_STORAGE_POLICY })
+    assert.equal(accepted.status, 'accepted')
+    assert.equal(accepted.applied, null)
     await assert.rejects(readFile(join(projectRoot, 'result.txt')))
-    const applied = await invoke('application.apply', { applicationId: candidate.id,
-      expectedTarget: candidate.expectedTarget }, 'apply-1') as Application
-    assert.equal(applied.status, 'applied')
-    app.domain.saveStoragePolicy({ kind: 'operator', id: browser.id }, { ...DEFAULT_STORAGE_POLICY, maxManagedBytes: 0 })
-    const replayApplied = await invoke('application.apply', { applicationId: candidate.id,
-      expectedTarget: candidate.expectedTarget }, 'apply-1') as Application
-    assert.equal(replayApplied.status, 'applied')
-    assert.equal(await readFile(join(projectRoot, 'result.txt'), 'utf8'), 'finished by isolated worker\n')
+    const marked = await invoke('issue.markApplied', { issueId: issue.id,
+      expectedIssueVersion: accepted.version }, 'applied-1') as Issue
+    assert.ok(marked.applied)
+    assert.equal(marked.applied?.revision, null)
+    // Marking is only a record: Lachesis still never wrote the target.
+    await assert.rejects(readFile(join(projectRoot, 'result.txt')))
   } finally {
     await app.close()
     await rm(root, { recursive: true, force: true })

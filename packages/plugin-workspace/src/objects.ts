@@ -333,10 +333,5 @@ async function fileMode(tool: GitTool, bare: string, commit: string, posixPath: 
   return mode && /^\d{6}$/.test(mode) ? mode : '100644'
 }
 
-export async function initWorkRepo(tool: GitTool, dir: string): Promise<void> {
-  await mkdir(dir, { recursive: true })
-  if (!existsSync(join(dir, '.git'))) await gitText(tool, dir, ['init', '-b', 'lachesis'])
-  await gitText(tool, dir, ['config', '--local', 'core.autocrlf', 'false'])
-  await gitText(tool, dir, ['config', '--local', 'core.hooksPath', tool.hooksPath])
-  await gitText(tool, dir, ['config', '--local', 'commit.gpgsign', 'false'])
-}
+
+

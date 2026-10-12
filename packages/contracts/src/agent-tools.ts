@@ -103,8 +103,16 @@ export const AGENT_TOOLS = [
   },
   {
     name: 'accept',
-    description: 'Accept a frozen delivery of an issue awaiting review.',
-    input: z.object({ issueId: id, deliveryId: id.optional(), expectedVersion }).strict(),
+    description: 'Accept a frozen delivery of an issue awaiting review; pass applied or a revision to mark it applied in one step.',
+    input: z.object({
+      issueId: id, deliveryId: id.optional(), expectedVersion,
+      applied: z.boolean().optional(), revision: z.string().min(1).optional(),
+    }).strict(),
+  },
+  {
+    name: 'mark_applied',
+    description: 'Report that an accepted delivery was applied to the project target; git projects pass the target-branch commit.',
+    input: z.object({ issueId: id, revision: z.string().min(1).optional(), expectedVersion }).strict(),
   },
   {
     name: 'evaluate',

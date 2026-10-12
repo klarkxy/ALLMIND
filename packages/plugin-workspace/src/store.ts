@@ -41,14 +41,6 @@ export class ArtifactStore {
     return join(this.root, 'deliveries', assertSafeId('deliveryId', deliveryId))
   }
 
-  integrationDir(applicationId: string): string {
-    return join(this.root, 'integrations', assertSafeId('applicationId', applicationId))
-  }
-
-  applyDir(applicationId: string): string {
-    return join(this.root, 'apply', assertSafeId('applicationId', applicationId))
-  }
-
   checkpointDir(checkpointId: string): string {
     return join(this.root, 'checkpoints', assertSafeId('checkpointId', checkpointId))
   }

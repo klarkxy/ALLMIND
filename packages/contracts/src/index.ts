@@ -101,10 +101,6 @@ export type IssueStatus =
 export type RunStatus =
   | 'starting' | 'running' | 'needs_input' | 'cancelling'
   | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'recovery_required'
-export type ApplicationStatus =
-  | 'queued' | 'integrating' | 'conflict' | 'ready'
-  | 'applying' | 'applied' | 'failed' | 'recovery_required'
-
 export interface Project {
   id: Id
   name: string
@@ -186,6 +182,12 @@ export interface Issue {
   version: number
   currentRunId: Id | null
   acceptedDeliveryId: Id | null
+  /**
+   * Set when the main agent reports the accepted delivery applied to the
+   * project target. `revision` is the full commit SHA for git projects, null
+   * for files projects. Null means not yet applied.
+   */
+  applied: { at: ISODate; revision: string | null } | null
   createdAt: ISODate
   updatedAt: ISODate
 }
@@ -249,20 +251,9 @@ export interface Evaluation {
   comment: string
   revision: number
   active: boolean
+  /** Actor id that recorded this revision; null on evaluations written before it was tracked. */
+  evaluatorRef: string | null
   createdAt: ISODate
-}
-
-export interface Application {
-  id: Id
-  projectId: Id
-  issueId: Id
-  deliveryId: Id
-  status: ApplicationStatus
-  expectedTarget: string | null
-  resultTarget: string | null
-  diagnostic: string | null
-  createdAt: ISODate
-  updatedAt: ISODate
 }
 
 export interface IssueEvent {
@@ -356,7 +347,7 @@ export interface ProjectDispatchState {
 export type DispatchReason = 'ready' | 'dependency' | 'paused' | 'environment' | 'global_capacity'
   | 'storage_capacity'
   | 'profile_capacity' | 'provider_capacity' | 'profile_unavailable' | 'scope_busy'
-  | 'running' | 'needs_input' | 'review' | 'integration' | 'complete' | 'failed' | 'cancelled' | 'recovery'
+  | 'running' | 'needs_input' | 'review' | 'awaiting_applied' | 'complete' | 'failed' | 'cancelled' | 'recovery'
 
 export interface DispatchDecision {
   issueId: Id
@@ -395,16 +386,4 @@ export interface RunCheckpoint {
   files: FileChange[]
   reason: string
   createdAt: ISODate
-}
-
-export interface VerificationReport {
-  command: string[]
-  exitCode: number | null
-  signal: string | null
-  startedAt: ISODate
-  finishedAt: ISODate
-  truncated: boolean
-  omittedBytes: number
-  output: string
-  summary: string
 }

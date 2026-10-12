@@ -21,6 +21,7 @@ export interface AgentStatus {
   timedOut: boolean
   currentRunId: string | null
   latestDelivery: { deliveryId: string; runId: string; summary: string; fileCount: number } | null
+  applied: { at: string; revision: string | null } | null
   pendingQuestions: Array<{
     questionId: string
     runId: string
@@ -85,6 +86,7 @@ export class AgentTools {
       }
       case 'rework': return this.rework(input, actor)
       case 'accept': return this.accept(input, actor)
+      case 'mark_applied': return this.markApplied(input, actor)
       case 'evaluate': return this.evaluate(input, actor)
       case 'cancel': {
         const issue = (await this.detail(actor, input.issueId as string)).issue
@@ -153,6 +155,7 @@ export class AgentTools {
       latestDelivery: latest
         ? { deliveryId: latest.id, runId: latest.runId, summary: latest.summary, fileCount: latest.files.length }
         : null,
+      applied: issue.applied,
       pendingQuestions: detail.questions.map((question) => ({
         questionId: question.id,
         runId: question.runId,
@@ -252,8 +255,26 @@ export class AgentTools {
     const deliveryId = (input.deliveryId as string | undefined) ??
       [...detail.deliveries].reverse().find((candidate) => candidate.runId === detail.issue.currentRunId)?.id
     if (!deliveryId) throw new ApplicationError('no_delivery', 409, 'This issue has no delivery from the current run')
-    return this.invoke('issue.accept', {
+    const issue = await this.invoke('issue.accept', {
       issueId: detail.issue.id, deliveryId,
+      expectedIssueVersion: input.expectedVersion ?? detail.issue.version,
+    }, actor) as Issue
+    // A supplied revision implies applied: the agent already landed the change.
+    if (input.applied === true || typeof input.revision === 'string') {
+      return this.invoke('issue.markApplied', {
+        issueId: issue.id,
+        ...(typeof input.revision === 'string' ? { revision: input.revision } : {}),
+        expectedIssueVersion: issue.version,
+      }, actor)
+    }
+    return issue
+  }
+
+  private async markApplied(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const detail = await this.detail(actor, input.issueId as string)
+    return this.invoke('issue.markApplied', {
+      issueId: detail.issue.id,
+      ...(typeof input.revision === 'string' ? { revision: input.revision } : {}),
       expectedIssueVersion: input.expectedVersion ?? detail.issue.version,
     }, actor)
   }

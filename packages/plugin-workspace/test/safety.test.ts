@@ -4,7 +4,6 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { WorkspaceError } from '../src/index.ts'
-import { runVerification } from '../src/verify.ts'
 import { commitAll, initGit, makeWorkspace, write } from './helpers.ts'
 
 test('freeze refuses a live worker pid', { timeout: 30_000 }, async (t) => {
@@ -77,15 +76,4 @@ test('delivery file reads reject path escape', { timeout: 30_000 }, async (t) =>
   await assert.rejects(() => ctx.ws.readDeliveryFile('del-e', 'missing.js'), WorkspaceError)
 })
 
-test('Windows batch verification runs with spaces and rejects command injection', { timeout: 30_000, skip: process.platform !== 'win32' }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-cmd-')
-  t.after(ctx.cleanup)
-  const script = join(ctx.root, 'verify safely.cmd')
-  await writeFile(script, '@echo off\r\necho verified:%~1\r\n', 'utf8')
-  const passed = await runVerification(ctx.projectRoot, [script, 'two words'])
-  assert.equal(passed.outcome, 'passed')
-  assert.match(passed.detail ?? '', /verified:two words/)
-  const refused = await runVerification(ctx.projectRoot, [script, 'safe & echo injected'])
-  assert.equal(refused.outcome, 'failed')
-  assert.match(refused.detail ?? '', /Unsafe Windows batch command/)
-})
+

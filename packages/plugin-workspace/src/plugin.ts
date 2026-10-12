@@ -26,7 +26,7 @@ declare module '@deepseek-ai/cordis' {
  *
  * One instance per process is a requirement, not an optimization: `TargetLock`
  * keeps its holder table in memory, so two instances over the same store root
- * would stop excluding each other and could integrate into one project
+ * would stop excluding each other and could prepare into one project
  * concurrently.
  */
 export class LachesisWorkspace extends Service {

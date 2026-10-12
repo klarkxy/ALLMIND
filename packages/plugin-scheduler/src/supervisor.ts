@@ -485,19 +485,6 @@ export class RunSupervisor {
         tempRoot: prepared.tmpPath!,
         accessMode: run.executionSnapshot?.accessMode ?? 'workspace-write',
         requireFull: run.executionSnapshot?.isolationRequirement === 'full' }
-      let verificationFeedback = ''
-      const failedApplication = reworkDeliveryId ? this.domain.listApplications(issue.id)
-        .filter((item) => item.deliveryId === reworkDeliveryId && ['failed', 'conflict'].includes(item.status)).at(-1) : null
-      if (failedApplication) {
-        const report = await this.workspace.readVerification(failedApplication.id)
-        if (report) {
-          // .dsh is excluded from delivery manifests, but readable by the confined worker.
-          const directory = join(prepared.workspacePath, '.dsh')
-          await mkdir(directory, { recursive: true })
-          await writeFile(join(directory, 'lachesis-verification.json'), redact(JSON.stringify(report, null, 2)), 'utf8')
-          verificationFeedback = 'Read-only verification evidence: .dsh/lachesis-verification.json. Read the failure details; do not modify or deliver this diagnostic file.'
-        }
-      }
       if (this.stopping) throw new Error('Service stopped before worker startup')
       let harnessConfigDigest: string | null = run.executionSnapshot && run.executionSnapshot.harnessId !== DEFAULT_HARNESS_ID
         ? createHash('sha256').update(JSON.stringify(run.executionSnapshot.config)).digest('hex') : null
@@ -552,7 +539,6 @@ export class RunSupervisor {
       const initialPrompt = [
         promptFor(issue),
         ...initialComments.map((comment) => `Operator follow-up:\n${comment.text}`),
-        verificationFeedback,
       ].join('\n\n')
       const first = await handle.send(initialPrompt)
       if (live.environmentFailure) throw new Error(live.environmentFailure)

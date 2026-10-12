@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { Application, Issue, Profile, Project } from '@lachesis/contracts'
+import type { Issue, Profile, Project } from '@lachesis/contracts'
 import type { DshAcpExecutor, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
 import { LachesisApplication } from '../src/application.ts'
 
@@ -56,7 +56,7 @@ async function setup(runtime: ControlledCli) {
   return { app, invoke, project, profile, create, finish, target, close }
 }
 
-test('CLI snapshot reaches the runtime and only explicit application changes the target', async () => {
+test('CLI snapshot reaches the runtime and nothing writes the target', async () => {
   const runtime = new ControlledCli()
   const s = await setup(runtime)
   try {
@@ -70,11 +70,11 @@ test('CLI snapshot reaches the runtime and only explicit application changes the
     await assert.rejects(readFile(join(s.target, 'result.txt')))
     const delivery = detail.deliveries[0]!
     const accepted = await s.invoke('issue.accept', { issueId: issue.id, deliveryId: delivery.id, expectedIssueVersion: detail.issue.version }) as Issue
-    const candidate = await s.invoke('application.prepare', { issueId: issue.id, deliveryId: delivery.id, expectedIssueVersion: accepted.version }, 'prepare') as Application
-    assert.equal(candidate.status, 'ready')
     await assert.rejects(readFile(join(s.target, 'result.txt')))
-    await s.invoke('application.apply', { applicationId: candidate.id, expectedTarget: candidate.expectedTarget }, 'apply')
-    assert.equal(await readFile(join(s.target, 'result.txt'), 'utf8'), 'CLI result\n')
+    const marked = await s.invoke('issue.markApplied', { issueId: issue.id, expectedIssueVersion: accepted.version }, 'applied') as Issue
+    assert.ok(marked.applied)
+    // Even after the marker, the delivery bytes stay out of the target.
+    await assert.rejects(readFile(join(s.target, 'result.txt')))
   } finally { await s.close() }
 })
 

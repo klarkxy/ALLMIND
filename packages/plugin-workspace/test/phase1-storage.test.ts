@@ -86,15 +86,11 @@ test('files: private copies share one baseline and survive cleanup', { timeout: 
   await assert.rejects(access(a.tmpPath!))
   assert.equal(Buffer.from((await ctx.ws.readDeliveryFile('del-a', 'build.ts')).bytes).toString('utf8'), 'export const n = 2\n')
 
-  const integrated = await ctx.ws.integrate({ applicationId: 'app-a', deliveryId: 'del-a',
-    projectRoot: ctx.projectRoot, targetBranch: null, verificationCommand: null })
-  assert.equal(integrated.status, 'ready')
-  const applied = await ctx.ws.apply({ applicationId: 'app-a', expectedTarget: integrated.expectedTarget, verificationCommand: null })
-  assert.equal(applied.status, 'applied')
-  assert.equal(await readFile(join(ctx.projectRoot, 'build.ts'), 'utf8'), 'export const n = 2\n')
+  // The delivery stays in the store; the project target keeps its original bytes.
+  assert.equal(await readFile(join(ctx.projectRoot, 'build.ts'), 'utf8'), 'export const n = 1\n')
   assert.equal(await readFile(join(ctx.projectRoot, 'node_modules/pkg/index.js'), 'utf8'), 'module.exports = 1\n')
   assert.equal(await readFile(join(ctx.projectRoot, 'dist/bundle.js'), 'utf8'), 'bundled\n')
-  await assert.rejects(access(join(ctx.projectRoot, 'notes/build.txt')))
+  assert.equal(await readFile(join(ctx.projectRoot, 'notes/build.txt'), 'utf8'), 'keep\n')
 
   const rework = await ctx.ws.prepareRun({ runId: 'run-rework', kind: 'files', projectRoot: ctx.projectRoot,
     targetBranch: null, seedDeliveryId: 'del-a' })
@@ -150,19 +146,12 @@ test('git: service metadata stays private and rework works after cleanup', { tim
     targetBranch: 'main', seedDeliveryId: 'del-git' })
   assert.equal(rework.baseRef, frozen.gitCommit)
   assert.equal(await readFile(join(rework.workspacePath, 'real.js'), 'utf8'), 'real\n')
-  const integrated = await ctx.ws.integrate({ applicationId: 'app-git', deliveryId: 'del-git',
-    projectRoot: ctx.projectRoot, targetBranch: 'main', verificationCommand: null })
-  assert.equal(integrated.status, 'ready')
-  const meta = JSON.parse(await readFile(join(ctx.storeRoot, 'integrations', 'app-git', 'meta.json'), 'utf8')) as { linkedWorktree?: boolean }
-  assert.equal(meta.linkedWorktree, false)
+  // The delivery commit lives only in the service repository; the operator repo is untouched.
+  await assert.rejects(access(join(ctx.projectRoot, 'real.js')))
   assert.equal(await git.text(['worktree', 'list']), listed)
   assert.equal(await git.text(['config', '--local', '--list']), configBefore)
-  const applied = await ctx.ws.apply({ applicationId: 'app-git', expectedTarget: integrated.expectedTarget, verificationCommand: null })
-  assert.equal(applied.status, 'applied')
-  assert.equal(await readFile(join(ctx.projectRoot, 'real.js'), 'utf8'), 'real\n')
-  assert.equal(await git.text(['config', '--local', '--list']), configBefore)
   assert.notEqual((await git.run(['rev-parse', '--verify', 'refs/lachesis/deliveries/del-git'], { allowFailure: true })).code, 0)
-  assert.equal((await git.run(['cat-file', '-e', `${frozen.gitCommit}^{commit}`])).code, 0)
+  assert.notEqual((await git.run(['cat-file', '-e', `${frozen.gitCommit}^{commit}`], { allowFailure: true })).code, 0)
 })
 
 test('storage budget fails closed and preserves an unconfirmed run', { timeout: 60_000 }, async (t) => {
@@ -294,12 +283,8 @@ test('legacy directory baselines stay readable and still rework', { timeout: 90_
   const rework = await ctx.ws.prepareRun({ runId: 'run-from-legacy', kind: 'files', projectRoot, targetBranch: null,
     seedDeliveryId: 'del-legacy-hist' })
   assert.equal(await readFile(join(rework.workspacePath, 'app.txt'), 'utf8'), 'candidate\n')
-  const integrated = await ctx.ws.integrate({ applicationId: 'app-legacy-hist', deliveryId: 'del-legacy-hist',
-    projectRoot, targetBranch: null, verificationCommand: null })
-  assert.equal(integrated.status, 'ready')
-  const applied = await ctx.ws.apply({ applicationId: 'app-legacy-hist', expectedTarget: integrated.expectedTarget, verificationCommand: null })
-  assert.equal(applied.status, 'applied')
-  assert.equal(await readFile(join(projectRoot, 'app.txt'), 'utf8'), 'candidate\n')
+  // Nothing reaches the project target without the main agent applying it.
+  assert.equal(await readFile(join(projectRoot, 'app.txt'), 'utf8'), 'original\n')
   assert.equal(await readFile(join(baseline, 'app.txt'), 'utf8'), 'original\n')
 
   await write(baseline, 'app.txt', 'tampered\n')
@@ -486,15 +471,8 @@ test('pinned git source omits secrets and does not delete them from the target',
   assert.equal(frozen.files.some((file) => file.kind === 'deleted' && file.path.includes('.env')), false)
   await ctx.ws.disposeRun('run-pin')
 
-  const integrated = await ctx.ws.integrate({
-    applicationId: 'app-pin', deliveryId: 'del-pin', projectRoot: ctx.projectRoot, targetBranch: 'main', verificationCommand: null,
-  })
-  assert.equal(integrated.status, 'ready')
-  const applied = await ctx.ws.apply({
-    applicationId: 'app-pin', expectedTarget: integrated.expectedTarget, verificationCommand: null,
-  })
-  assert.equal(applied.status, 'applied')
-  assert.equal(await readFile(join(ctx.projectRoot, 'app.js'), 'utf8'), 'v3\n')
+  // The frozen delivery stays in the store; the operator tree and repo are untouched.
+  assert.equal(await readFile(join(ctx.projectRoot, 'app.js'), 'utf8'), 'v1\n')
   assert.equal(await readFile(join(ctx.projectRoot, '.env'), 'utf8'), 'SECRET=1\n')
   assert.equal(await readFile(join(ctx.projectRoot, 'secrets', 'id_ed25519'), 'utf8'), 'PRIVATE\n')
   assert.equal(await readFile(join(ctx.projectRoot, 'node_modules', 'pkg', 'index.js'), 'utf8'), 'ignored\n')

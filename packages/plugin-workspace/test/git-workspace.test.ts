@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { access, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Git } from '../src/git.ts'
 import { WorkspaceError, isInside } from '../src/index.ts'
-import { commitAll, initGit, makeWorkspace, stopped, verifyNotContaining, write } from './helpers.ts'
+import { commitAll, initGit, makeWorkspace, stopped, write } from './helpers.ts'
 
 test('git: two tickets get independent worktrees pinned to the same commit', { timeout: 60_000 }, async (t) => {
   const ctx = await makeWorkspace('lachesis-git-par-')
@@ -61,14 +61,9 @@ test('git: rework carries the prior delivery commit into a fresh Run', { timeout
   assert.equal(third.baseRef, secondDelivery.gitCommit)
   const unchangedRework = await ctx.ws.freezeDelivery({ runId: 'run-third', deliveryId: 'del-third', worker: stopped })
   assert.deepEqual(unchangedRework.files.map((file) => file.path).sort(), ['first.txt', 'second.txt'])
-  const integrated = await ctx.ws.integrate({ applicationId: 'app-second', deliveryId: 'del-second',
-    projectRoot: ctx.projectRoot, targetBranch: 'main', verificationCommand: null })
-  assert.equal(integrated.status, 'ready')
-  const applied = await ctx.ws.apply({ applicationId: 'app-second', expectedTarget: integrated.expectedTarget,
-    verificationCommand: null })
-  assert.equal(applied.status, 'applied')
-  assert.equal(await readFile(join(ctx.projectRoot, 'first.txt'), 'utf8'), 'first\n')
-  assert.equal(await readFile(join(ctx.projectRoot, 'second.txt'), 'utf8'), 'second\n')
+  // Lachesis never writes the project; the main agent applies the delivery itself.
+  await assert.rejects(access(join(ctx.projectRoot, 'first.txt')))
+  await assert.rejects(access(join(ctx.projectRoot, 'second.txt')))
 })
 
 test('git: rework can undo an inherited edit without retaining it in the delivery commit', { timeout: 60_000 }, async (t) => {
@@ -95,14 +90,7 @@ test('git: rework can undo an inherited edit without retaining it in the deliver
   assert.equal(await service.text(['show', `${undone.gitCommit}:keep.txt`]), 'KEEP')
   assert.notEqual((await service.run(['cat-file', '-e', `${undone.gitCommit}:extra.txt`], { allowFailure: true })).code, 0)
   assert.notEqual((await git.run(['cat-file', '-e', `${undone.gitCommit}^{commit}`], { allowFailure: true })).code, 0)
-  const integrated = await ctx.ws.integrate({ applicationId: 'app-reverted', deliveryId: 'del-second',
-    projectRoot: ctx.projectRoot, targetBranch: 'main', verificationCommand: null })
-  assert.equal(integrated.status, 'ready')
-  const applied = await ctx.ws.apply({ applicationId: 'app-reverted', expectedTarget: integrated.expectedTarget,
-    verificationCommand: null })
-  assert.equal(applied.status, 'applied')
-  assert.equal(await readFile(join(ctx.projectRoot, 'app.txt'), 'utf8'), 'ORIGINAL\n')
-  assert.equal(await readFile(join(ctx.projectRoot, 'keep.txt'), 'utf8'), 'KEEP\n')
+  // The delivery commit lives only in Lachesis's service dir; the target is untouched.
   await assert.rejects(readFile(join(ctx.projectRoot, 'extra.txt')))
 })
 
@@ -142,180 +130,6 @@ test('git: freeze captures untracked, binary, deletes; drops ignored and secrets
   assert.ok(frozen.filtered.some((item) => item.path === '.env' && item.reason === 'sensitive'))
   const bytes = await ctx.ws.readDeliveryFile('del-1', 'new.js')
   assert.equal(Buffer.from(bytes.bytes).toString('utf8'), 'untracked\n')
-})
-
-test('git: integrate three-way merge, conflict keeps candidate, clean merge still verifies', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-git-int-')
-  t.after(ctx.cleanup)
-  const git = await initGit(ctx.projectRoot)
-  await write(ctx.projectRoot, 'app.js', 'base\n')
-  await write(ctx.projectRoot, 'ok.js', 'ok\n')
-  await commitAll(git, 'init')
-
-  const prepared = await ctx.ws.prepareRun({
-    runId: 'run-c',
-    kind: 'git',
-    projectRoot: ctx.projectRoot,
-    targetBranch: 'main',
-  })
-  await write(prepared.workspacePath, 'app.js', 'from-worker\nBAD\n')
-  await ctx.ws.freezeDelivery({ runId: 'run-c', deliveryId: 'del-c', worker: stopped })
-
-  await write(ctx.projectRoot, 'app.js', 'from-target\n')
-  await commitAll(git, 'target moved')
-
-  const conflicted = await ctx.ws.integrate({
-    applicationId: 'app-conflict',
-    deliveryId: 'del-c',
-    projectRoot: ctx.projectRoot,
-    targetBranch: 'main',
-    verificationCommand: verifyNotContaining('app.js', 'BAD'),
-  })
-  assert.equal(conflicted.status, 'conflict')
-  assert.ok(conflicted.conflictPaths.includes('app.js'))
-  assert.equal(conflicted.resultTarget, null)
-  const { access } = await import('node:fs/promises')
-  await access(conflicted.integrationPath)
-
-  const ctx2 = await makeWorkspace('lachesis-git-ver-')
-  t.after(ctx2.cleanup)
-  const git2 = await initGit(ctx2.projectRoot)
-  await write(ctx2.projectRoot, 'app.js', 'base\n')
-  await commitAll(git2, 'init')
-  const prepared2 = await ctx2.ws.prepareRun({
-    runId: 'run-v',
-    kind: 'git',
-    projectRoot: ctx2.projectRoot,
-    targetBranch: 'main',
-  })
-  await write(prepared2.workspacePath, 'app.js', 'merged-clean\nBAD\n')
-  await ctx2.ws.freezeDelivery({ runId: 'run-v', deliveryId: 'del-v', worker: stopped })
-  const failedVerify = await ctx2.ws.integrate({
-    applicationId: 'app-verify',
-    deliveryId: 'del-v',
-    projectRoot: ctx2.projectRoot,
-    targetBranch: 'main',
-    verificationCommand: verifyNotContaining('app.js', 'BAD'),
-  })
-  assert.equal(failedVerify.status, 'failed')
-  assert.equal(failedVerify.conflictPaths.length, 0)
-  assert.ok(failedVerify.evidence.some((item) => item.kind === 'verification' && item.outcome === 'failed'))
-})
-
-test('git: apply checks target commit and clean tree, rolls back on verify failure', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-git-ap-')
-  t.after(ctx.cleanup)
-  const git = await initGit(ctx.projectRoot)
-  await write(ctx.projectRoot, 'app.js', 'base\n')
-  const t0 = await commitAll(git, 'init')
-
-  const prepared = await ctx.ws.prepareRun({
-    runId: 'run-ap',
-    kind: 'git',
-    projectRoot: ctx.projectRoot,
-    targetBranch: 'main',
-  })
-  await write(prepared.workspacePath, 'extra.js', 'hello\n')
-  await write(prepared.workspacePath, 'app.js', 'base\nworker\n')
-  await ctx.ws.freezeDelivery({ runId: 'run-ap', deliveryId: 'del-ap', worker: stopped })
-
-  const ready = await ctx.ws.integrate({
-    applicationId: 'app-ap',
-    deliveryId: 'del-ap',
-    projectRoot: ctx.projectRoot,
-    targetBranch: 'main',
-    verificationCommand: verifyNotContaining('app.js', 'NEVER'),
-  })
-  assert.equal(ready.status, 'ready')
-  assert.equal(ready.expectedTarget, t0)
-  const newCandidate = async (applicationId: string) => {
-    const candidate = await ctx.ws.integrate({ applicationId, deliveryId: 'del-ap',
-      projectRoot: ctx.projectRoot, targetBranch: 'main', verificationCommand: null })
-    assert.equal(candidate.status, 'ready')
-    return candidate
-  }
-
-  // A different branch at the identical commit must not receive the apply.
-  await git.run(['checkout', '-b', 'other-branch'])
-  const wrongBranch = await ctx.ws.apply({
-    applicationId: 'app-ap', expectedTarget: ready.expectedTarget, verificationCommand: null,
-  })
-  assert.equal(wrongBranch.status, 'failed')
-  assert.match(wrongBranch.diagnostic ?? '', /Target branch changed/)
-  assert.equal(await git.text(['rev-parse', 'HEAD']), t0)
-  await git.run(['checkout', 'main'])
-
-  await newCandidate('app-stale')
-  const stale = await ctx.ws.apply({
-    applicationId: 'app-stale',
-    expectedTarget: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
-    verificationCommand: null,
-  })
-  assert.equal(stale.status, 'failed')
-  assert.match(stale.diagnostic ?? '', /expectedTarget mismatch/)
-
-  const dirtyCandidate = await newCandidate('app-dirty')
-  await write(ctx.projectRoot, 'dirt.txt', 'nope\n')
-  const dirty = await ctx.ws.apply({
-    applicationId: 'app-dirty',
-    expectedTarget: dirtyCandidate.expectedTarget,
-    verificationCommand: null,
-  })
-  assert.equal(dirty.status, 'failed')
-  assert.match(dirty.diagnostic ?? '', /not clean/)
-  const { rm } = await import('node:fs/promises')
-  await rm(join(ctx.projectRoot, 'dirt.txt'))
-
-  const movedCandidate = await newCandidate('app-moved')
-  await write(ctx.projectRoot, 'app.js', 'moved-on-target\n')
-  await commitAll(git, 'target changed')
-  const moved = await ctx.ws.apply({
-    applicationId: 'app-moved',
-    expectedTarget: movedCandidate.expectedTarget,
-    verificationCommand: null,
-  })
-  assert.equal(moved.status, 'failed')
-  assert.match(moved.diagnostic ?? '', /is not expected target/)
-
-  await git.run(['reset', '--hard', t0])
-  const successCandidate = await newCandidate('app-success')
-  const applied = await ctx.ws.apply({
-    applicationId: 'app-success',
-    expectedTarget: successCandidate.expectedTarget,
-    verificationCommand: verifyNotContaining('app.js', 'NEVER'),
-  })
-  assert.equal(applied.status, 'applied')
-  assert.equal(await readFile(join(ctx.projectRoot, 'extra.js'), 'utf8'), 'hello\n')
-  assert.ok(applied.rollbackRef)
-
-  const ctx3 = await makeWorkspace('lachesis-git-rb-')
-  t.after(ctx3.cleanup)
-  const git3 = await initGit(ctx3.projectRoot)
-  await write(ctx3.projectRoot, 'app.js', 'base\n')
-  await commitAll(git3, 'init')
-  const p3 = await ctx3.ws.prepareRun({
-    runId: 'run-rb',
-    kind: 'git',
-    projectRoot: ctx3.projectRoot,
-    targetBranch: 'main',
-  })
-  await write(p3.workspacePath, 'app.js', 'base\nBAD\n')
-  await ctx3.ws.freezeDelivery({ runId: 'run-rb', deliveryId: 'del-rb', worker: stopped })
-  const integrated = await ctx3.ws.integrate({
-    applicationId: 'app-rb',
-    deliveryId: 'del-rb',
-    projectRoot: ctx3.projectRoot,
-    targetBranch: 'main',
-    verificationCommand: null,
-  })
-  assert.equal(integrated.status, 'ready')
-  const rolled = await ctx3.ws.apply({
-    applicationId: 'app-rb',
-    expectedTarget: integrated.expectedTarget,
-    verificationCommand: verifyNotContaining('app.js', 'BAD'),
-  })
-  assert.equal(rolled.status, 'failed')
-  assert.equal(await readFile(join(ctx3.projectRoot, 'app.js'), 'utf8'), 'base\n')
 })
 
 test('git: repeated delivery ID cannot replace manifest or Git ref', { timeout: 60_000 }, async (t) => {

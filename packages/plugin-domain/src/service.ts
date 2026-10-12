@@ -1,8 +1,6 @@
 import { resolveProfileConfig, parseHarnessObject, harnessText, harnessTextOrNull, hasHarnessConfig } from './profile-config.ts'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import type {
-  Application,
-  ApplicationStatus,
   CreateProfileInput,
   CreateProjectInput,
   Delivery,
@@ -36,11 +34,9 @@ import type {
 } from '@lachesis/contracts'
 import { DEFAULT_STORAGE_POLICY, getHarness, CLI_ADAPTER_VERSION, type ExecutionBoundaryMode, type AttendanceMode } from '@lachesis/contracts'
 import { DomainError, ErrorCode } from './errors.ts'
-import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
+import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
 import type {
   Actor,
-  ApplicationDetail,
-  ApplicationOutcome,
   BindRunInput,
   Claim,
   ClaimOptions,
@@ -82,7 +78,6 @@ const LIVE_ISSUE = new Set<IssueStatus>(['starting', 'running', 'needs_input'])
 const TERMINAL_ISSUE = new Set<IssueStatus>(['accepted', 'failed', 'cancelled', 'recovery_required'])
 const LIVE_RUN = new Set<RunStatus>(['starting', 'running', 'needs_input', 'cancelling'])
 const TERMINAL_RUN = new Set<RunStatus>(['completed', 'failed', 'cancelled', 'interrupted', 'recovery_required'])
-const APPLYABLE = new Set<ApplicationStatus>(['ready'])
 const DEFAULT_PAGE = 50
 const OCCUPIED_RUN = "('starting','running','needs_input','cancelling','recovery_required')"
 
@@ -167,6 +162,7 @@ export class DomainService {
     const service = new DomainService(db)
     try {
       service.migrate()
+      service.assertApplicationsResolved()
       if (options.recoverInterrupted !== false) service.recoverInterrupted()
       return service
     } catch (error) {
@@ -537,6 +533,7 @@ export class DomainService {
         version: 1,
         currentRunId: null,
         acceptedDeliveryId: null,
+        applied: null,
         createdAt,
         updatedAt: createdAt,
       }
@@ -633,7 +630,6 @@ export class DomainService {
       runs: this.listRuns(id),
       deliveries: this.listDeliveries(id),
       evaluation: this.getActiveEvaluation(id),
-      applications: this.listApplications(id),
       questions: this.listPendingQuestions(id),
       comments: this.listComments(id),
       checkpoints: this.listCheckpoints(id),
@@ -777,6 +773,29 @@ export class DomainService {
     })
   }
 
+  /**
+   * Record that the main agent applied the accepted delivery to the project
+   * target. `revision` is the full commit SHA for git projects, null for files
+   * projects. Re-marking overwrites both values; dependents unblock when the
+   * accepted delivery changes files and this marker is set.
+   */
+  markApplied(actor: Actor, issueId: Id, revision: string | null, expectedIssueVersion: number): Issue {
+    requireOperator(actor, 'mark issues applied')
+    return this.tx(() => {
+      const issue = this.requireIssueVersion(issueId, expectedIssueVersion)
+      if (issue.status !== 'accepted') {
+        throw new DomainError(ErrorCode.conflict, 'Issue is not accepted')
+      }
+      const now = nowIso()
+      this.db.prepare(
+        'UPDATE issues SET applied_at = ?, applied_revision = ?, version = version + 1, updated_at = ? WHERE id = ?',
+      ).run(now, revision, now, issue.id)
+      this.emit(issue.projectId, issue.id, null, 'issue.applied', { revision })
+      this.unblockDependents(issue.id)
+      return this.getIssue(issue.id)
+    })
+  }
+
   reworkIssue(actor: Actor, issueId: Id, deliveryId: Id, instructions: string, expectedIssueVersion: number): Issue {
     requireOperator(actor, 'rework issues')
     const text = instructions.trim()
@@ -791,15 +810,6 @@ export class DomainService {
       if (issue.status === 'accepted') {
         if (issue.acceptedDeliveryId !== delivery.id) {
           throw new DomainError(ErrorCode.conflict, 'Rework must use the accepted delivery')
-        }
-        const unsafeApplication = this.db.prepare(
-          `SELECT id, status FROM applications WHERE issue_id = ? AND status NOT IN ('failed', 'conflict') LIMIT 1`,
-        ).get(issue.id)
-        if (unsafeApplication) {
-          throw new DomainError(ErrorCode.conflict, 'An integration is still active, ready, applied, or needs recovery', {
-            applicationId: asText(unsafeApplication.id),
-            status: asText(unsafeApplication.status),
-          })
         }
         const activeDependent = this.db.prepare(
           `SELECT i.id, i.status FROM issues i
@@ -818,7 +828,7 @@ export class DomainService {
       if (issue.dispatch.mode === 'require') this.assertRequiredProfileEnabled(issue.dispatch.profileId!)
       this.advanceIssue(issue.id, nextStatus, now)
       if (issue.status === 'accepted') {
-        this.db.prepare('UPDATE issues SET accepted_delivery_id = NULL WHERE id = ?').run(issue.id)
+        this.db.prepare('UPDATE issues SET accepted_delivery_id = NULL, applied_at = NULL, applied_revision = NULL WHERE id = ?').run(issue.id)
         const queuedDependents = this.db.prepare(
           `SELECT i.id FROM issues i JOIN issue_dependencies d ON d.issue_id = i.id
            WHERE d.depends_on = ? AND i.status = 'queued'`,
@@ -868,8 +878,8 @@ export class DomainService {
       this.db.prepare('UPDATE evaluations SET active = 0 WHERE issue_id = ? AND active = 1').run(issueId)
       this.db.prepare(
         `INSERT INTO evaluations (
-          id, issue_id, delivery_id, run_id, profile_id, profile_revision, score, comment, revision, active, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+          id, issue_id, delivery_id, run_id, profile_id, profile_revision, score, comment, revision, active, evaluator_ref, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       ).run(
         id,
         issueId,
@@ -880,6 +890,7 @@ export class DomainService {
         input.score,
         input.comment,
         revision,
+        actor.id,
         createdAt,
       )
       this.emit(current.projectId, issueId, run.id, 'evaluation.recorded', {
@@ -991,7 +1002,7 @@ export class DomainService {
     }))
   }
 
-  /** Short-lived readiness/integration operations share the same durable reservation table. */
+  /** Short-lived readiness operations share the same durable reservation table. */
   reserveStorageOperation(id: Id, admission: StorageAdmission): void {
     this.tx(() => {
       if (this.listStorageReservations().some((row) => row.runId === id)) throw new DomainError(ErrorCode.conflict, 'Storage operation already exists')
@@ -1143,19 +1154,16 @@ export class DomainService {
       ({ issueId: issue.id, profileId: profile.id, reason, detail })
     const statusReason: Partial<Record<IssueStatus, DispatchReason>> = {
       blocked: 'dependency', starting: 'running', running: 'running', needs_input: 'needs_input',
-      awaiting_review: 'review', accepted: 'integration', failed: 'failed', cancelled: 'cancelled',
+      awaiting_review: 'review', accepted: 'awaiting_applied', failed: 'failed', cancelled: 'cancelled',
       recovery_required: 'recovery',
     }
     if (issue.status === 'accepted' && issue.acceptedDeliveryId) {
       const delivered = this.getDelivery(issue.acceptedDeliveryId)
-      if (delivered.files.length === 0 || this.db.prepare(`SELECT id FROM applications WHERE issue_id = ?
-        AND delivery_id = ? AND status = 'applied' LIMIT 1`).get(issue.id, delivered.id)) {
+      if (delivered.files.length === 0 || issue.applied !== null) {
         return result('complete', 'Accepted result is applied')
       }
     }
     if (issue.status !== 'queued') return result(statusReason[issue.status] ?? 'complete', `Issue is ${issue.status}`)
-    const recovery = this.projectTargetRecovery(issue.projectId)
-    if (recovery) return result('recovery', `Project target requires recovery for application ${recovery.id}`)
     if (issue.dispatch.mode === 'require' && issue.dispatch.profileId !== profile.id) return result('profile_unavailable', 'Issue requires another Profile')
     if (profile.disabled) return result('profile_unavailable', 'Profile is disabled')
     const harness = getHarness(profile.harnessId)
@@ -1570,135 +1578,23 @@ export class DomainService {
       ORDER BY q.created_at ASC`).all(issueId).map((row) => this.mapQuestion(row))
   }
 
-  createIntegration(actor: Actor, issueId: Id, deliveryId: Id, expectedIssueVersion: number, idempotency: IdempotencyRef): Application {
-    requireOperator(actor, 'create integrations')
-    const issue = this.getIssue(issueId)
-    return this.withIdempotency(actor, issue.projectId, 'issue.integrate', idempotency, () => {
-      this.assertProjectTargetSafe(issue.projectId)
-      const current = this.requireIssueVersion(issueId, expectedIssueVersion)
-      if (current.status !== 'accepted' || current.acceptedDeliveryId !== deliveryId) {
-        throw new DomainError(ErrorCode.conflict, 'Integration requires the currently accepted delivery')
-      }
-      const delivery = this.getDelivery(deliveryId)
-      if (delivery.issueId !== current.id) throw new DomainError(ErrorCode.invalidInput, 'Delivery does not belong to this issue')
-      this.assertDeliveryInScope(current, delivery)
-      const unsafe = this.db.prepare(`SELECT id, status FROM applications WHERE issue_id = ?
-        AND status IN ('queued','integrating','applying','applied','recovery_required') LIMIT 1`).get(issueId)
-      if (unsafe) throw new DomainError(ErrorCode.conflict, 'Another integration is active or needs recovery',
-        { applicationId: asText(unsafe.id), status: asText(unsafe.status) })
-      this.db.prepare(`UPDATE applications SET status = 'failed', diagnostic = 'Superseded by a new preparation',
-        updated_at = ? WHERE issue_id = ? AND status = 'ready'`).run(nowIso(), issueId)
-      const now = nowIso()
-      const application: Application = {
-        id: newId(),
-        projectId: current.projectId,
-        issueId: current.id,
-        deliveryId: delivery.id,
-        status: 'queued',
-        expectedTarget: this.getProject(current.projectId).targetBranch,
-        resultTarget: null,
-        diagnostic: null,
-        createdAt: now,
-        updatedAt: now,
-      }
-      this.db.prepare(
-        `INSERT INTO applications (
-          id, project_id, issue_id, delivery_id, status, expected_target, result_target, diagnostic, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
-      ).run(
-        application.id,
-        application.projectId,
-        application.issueId,
-        application.deliveryId,
-        application.status,
-        application.expectedTarget,
-        now,
-        now,
-      )
-      this.emit(current.projectId, current.id, delivery.runId, 'application.created', { applicationId: application.id })
-      return application
-    })
-  }
-
-  getApplication(id: Id): Application {
-    const row = this.db.prepare('SELECT * FROM applications WHERE id = ?').get(id)
-    if (!row) throw new DomainError(ErrorCode.notFound, 'Application not found')
-    return this.mapApplication(row)
-  }
-
-  getApplicationDetail(id: Id): ApplicationDetail {
-    return { application: this.getApplication(id), evidence: this.listApplicationEvidence(id) }
-  }
-
-  applyApplication(actor: Actor, applicationId: Id, expectedTarget: string | null, idempotency: IdempotencyRef): Application {
-    requireOperator(actor, 'apply applications')
-    const current = this.getApplication(applicationId)
-    return this.withIdempotency(actor, current.projectId, 'application.apply', idempotency, () => {
-      this.assertProjectTargetSafe(current.projectId)
-      const application = this.getApplication(applicationId)
-      if (!APPLYABLE.has(application.status)) {
-        throw new DomainError(ErrorCode.conflict, 'Application cannot be applied in its current status')
-      }
-      const issue = this.getIssue(application.issueId)
-      if (issue.status !== 'accepted' || issue.acceptedDeliveryId !== application.deliveryId) {
-        throw new DomainError(ErrorCode.conflict, 'Application no longer targets the currently accepted delivery')
-      }
-      this.assertDeliveryInScope(issue, this.getDelivery(application.deliveryId))
-      const newest = this.db.prepare('SELECT id FROM applications WHERE issue_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(application.issueId)
-      if (asText(newest?.id) !== application.id) throw new DomainError(ErrorCode.conflict, 'Application was superseded')
-      if (application.expectedTarget !== null && expectedTarget !== application.expectedTarget) {
-        throw new DomainError(ErrorCode.versionConflict, 'expectedTarget does not match the application')
-      }
-      const now = nowIso()
-      this.db.prepare(`UPDATE applications SET status = 'applying', updated_at = ? WHERE id = ?`).run(now, application.id)
-      this.emit(application.projectId, application.issueId, null, 'application.applying', { applicationId: application.id })
-      return this.getApplication(application.id)
-    })
-  }
-
-  reportApplicationOutcome(_actor: Actor, applicationId: Id, outcome: ApplicationOutcome): Application {
-    return this.tx(() => {
-      const application = this.getApplication(applicationId)
-      if (['failed', 'conflict', 'applied', 'recovery_required'].includes(application.status)) {
-        throw new DomainError(ErrorCode.conflict, 'Application outcome is already final or requires recovery')
-      }
-      const now = nowIso()
-      this.db.prepare(
-        `UPDATE applications SET status = ?, expected_target = ?, result_target = ?, diagnostic = ?, updated_at = ? WHERE id = ?`,
-      ).run(outcome.status, outcome.expectedTarget === undefined ? application.expectedTarget : outcome.expectedTarget,
-        outcome.resultTarget ?? null, outcome.diagnostic ?? null, now, application.id)
-      if (outcome.evidence) {
-        this.db.prepare('DELETE FROM application_evidence WHERE application_id = ?').run(application.id)
-        outcome.evidence.forEach((item, index) => {
-          this.db.prepare(
-            `INSERT INTO application_evidence (application_id, ordinal, kind, label, outcome, detail)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-          ).run(application.id, index, item.kind, item.label, item.outcome, item.detail)
-        })
-      }
-      this.emit(application.projectId, application.issueId, null, 'application.updated', {
-        applicationId: application.id,
-        status: outcome.status,
-      })
-      if (outcome.status === 'applied') this.unblockDependents(application.issueId)
-      return this.getApplication(application.id)
-    })
-  }
-
-  listApplications(issueId: Id): Application[] {
-    return this.db.prepare('SELECT * FROM applications WHERE issue_id = ? ORDER BY created_at ASC, id ASC').all(issueId).map((row) => this.mapApplication(row))
-  }
-
-  private projectTargetRecovery(projectId: Id): Application | null {
-    const row = this.db.prepare(`SELECT * FROM applications WHERE project_id = ? AND status = 'recovery_required'
-      ORDER BY created_at ASC, rowid ASC LIMIT 1`).get(projectId)
-    return row ? this.mapApplication(row) : null
-  }
-
-  private assertProjectTargetSafe(projectId: Id): void {
-    const recovery = this.projectTargetRecovery(projectId)
-    if (recovery) throw new DomainError(ErrorCode.conflict, 'Project target requires recovery before integration or application',
-      { applicationId: recovery.id, issueId: recovery.issueId })
+  /**
+   * Older databases may hold an interrupted apply: any `applications` row in
+   * `applying` or `recovery_required` means the project target may be
+   * half-written. Refuse to open until the operator finishes or rolls it back
+   * with a Lachesis version that still writes targets (commit f0ae29a or
+   * earlier). Rows in any other status are inert history.
+   */
+  private assertApplicationsResolved(): void {
+    const row = this.db.prepare(
+      `SELECT id FROM applications WHERE status IN ('applying','recovery_required') LIMIT 1`,
+    ).get()
+    if (row) {
+      throw new DomainError(ErrorCode.conflict,
+        'An interrupted application may have left the project target half-written; ' +
+        'finish or roll it back with Lachesis at commit f0ae29a or earlier before upgrading',
+        { applicationId: asText(row.id) })
+    }
   }
 
   listEvents(filter: ListEventsFilter = {}): Page<IssueEvent> {
@@ -1770,19 +1666,6 @@ export class DomainService {
         this.emit(issue.projectId, issue.id, run.id, exited ? 'run.interrupted' : 'run.recovery_required', { previousStatus })
         recovered.push({ runId: run.id, issueId: issue.id, previousStatus })
       }
-      const pending = this.db.prepare(`SELECT * FROM applications WHERE status IN ('queued','integrating','applying')`).all()
-      for (const row of pending) {
-        const application = this.mapApplication(row)
-        const unsafe = application.status !== 'queued'
-        this.db.prepare(
-          `UPDATE applications SET status = ?, diagnostic = ?, updated_at = ? WHERE id = ?`,
-        ).run(unsafe ? 'recovery_required' : 'failed', unsafe
-          ? 'Application was interrupted after preparation began. Inspect the target and preserved backup before preparing a new candidate.'
-          : 'Preparation had not begun when the service stopped; create a new candidate.', now, application.id)
-        this.emit(application.projectId, application.issueId, null, unsafe ? 'application.recovery_required' : 'application.failed', {
-          applicationId: application.id,
-        })
-      }
       return recovered
     })
   }
@@ -1817,6 +1700,10 @@ export class DomainService {
       this.db.exec(MIGRATION_V5)
       this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)').run(nowIso())
     })
+    if (version < 6) this.tx(() => {
+      this.db.exec(MIGRATION_V6)
+      this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)').run(nowIso())
+    })
   }
 
   private tx<T>(fn: () => T): T {
@@ -1841,11 +1728,6 @@ export class DomainService {
       throw new DomainError(ErrorCode.idempotencyConflict, 'Idempotency-Key was reused with a different body')
     }
     return JSON.parse(asText(existing.result_json)) as T
-  }
-
-  latestDeliveryApplication(issueId: Id, deliveryId: Id): Application | null {
-    const row = this.db.prepare('SELECT * FROM applications WHERE issue_id = ? AND delivery_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(issueId, deliveryId)
-    return row ? this.mapApplication(row) : null
   }
 
   private withIdempotency<T>(actor: Actor, projectId: Id, operation: string, ref: IdempotencyRef, fn: () => T): T {
@@ -2042,12 +1924,7 @@ export class DomainService {
       if (!dep || dep.status !== 'accepted') return false
       if (dep.acceptedDeliveryId) {
         const delivery = this.getDelivery(dep.acceptedDeliveryId)
-        if (delivery.files.length > 0) {
-          const applied = this.db.prepare(
-            `SELECT id FROM applications WHERE issue_id = ? AND delivery_id = ? AND status = 'applied' LIMIT 1`,
-          ).get(dep.id, delivery.id)
-          if (!applied) return false
-        }
+        if (delivery.files.length > 0 && dep.applied === null) return false
       }
     }
     return true
@@ -2066,15 +1943,6 @@ export class DomainService {
         this.emit(issue.projectId, issue.id, null, 'issue.unblocked', { acceptedDependency: acceptedId })
       }
     }
-  }
-
-  private listApplicationEvidence(id: Id): Evidence[] {
-    return this.db.prepare('SELECT * FROM application_evidence WHERE application_id = ? ORDER BY ordinal ASC').all(id).map((row) => ({
-      kind: asText(row.kind) as Evidence['kind'],
-      label: asText(row.label),
-      outcome: asText(row.outcome) as Evidence['outcome'],
-      detail: asTextOrNull(row.detail),
-    }))
   }
 
   private getActiveEvaluation(issueId: Id): Evaluation | null {
@@ -2192,6 +2060,9 @@ export class DomainService {
       version: asInt(row.version),
       currentRunId: asTextOrNull(row.current_run_id),
       acceptedDeliveryId: asTextOrNull(row.accepted_delivery_id),
+      applied: row.applied_at !== null && row.applied_at !== undefined
+        ? { at: asText(row.applied_at), revision: asTextOrNull(row.applied_revision) }
+        : null,
       createdAt: asText(row.created_at),
       updatedAt: asText(row.updated_at),
     }
@@ -2252,22 +2123,8 @@ export class DomainService {
       comment: asText(row.comment),
       revision: asInt(row.revision),
       active: asInt(row.active) === 1,
+      evaluatorRef: asTextOrNull(row.evaluator_ref),
       createdAt: asText(row.created_at),
-    }
-  }
-
-  private mapApplication(row: Row): Application {
-    return {
-      id: asText(row.id),
-      projectId: asText(row.project_id),
-      issueId: asText(row.issue_id),
-      deliveryId: asText(row.delivery_id),
-      status: asText(row.status) as ApplicationStatus,
-      expectedTarget: asTextOrNull(row.expected_target),
-      resultTarget: asTextOrNull(row.result_target),
-      diagnostic: asTextOrNull(row.diagnostic),
-      createdAt: asText(row.created_at),
-      updatedAt: asText(row.updated_at),
     }
   }
 

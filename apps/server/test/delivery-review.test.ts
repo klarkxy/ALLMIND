@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import type { Issue, Profile, Project } from '@lachesis/contracts'
 import type { RunSpec } from '@lachesis/plugin-runtime-dsh'
+import { AgentTools } from '../src/agent.ts'
 import { LachesisApplication } from '../src/application.ts'
 import { AuthStore } from '../src/auth.ts'
 import { handleHttpApi } from '../src/http.ts'
@@ -28,7 +29,7 @@ test('delivery review enforces permission and project scope before reading froze
   const actor = { kind: 'browser' as const, id: 'test', projectIds: null, permissions: null }
   const invoke = (op: string, input: Record<string, unknown>, key: string | null = null) => app.invoke(op, input, { actor, idempotencyKey: key })
   const auth = new AuthStore(join(root, 'data'))
-  const server = createServer((req, res) => { void handleHttpApi(req, res, auth, app, () => {}) })
+  const server = createServer((req, res) => { void handleHttpApi(req, res, auth, app, new AgentTools(app), () => {}) })
   try {
     const project = await invoke('project.create', { name: 'Review', kind: 'files', rootPath: target }) as Project
     const profile = await invoke('profile.create', { name: 'Builder', avatarPresetId: 'default', providerRef: 'fake', modelId: 'fake-model', reasoningEffort: null }) as Profile
@@ -56,23 +57,13 @@ test('delivery review enforces permission and project scope before reading froze
     assert.deepEqual((await response.json() as { data: unknown }).data, { path: 'result.txt', kind: 'modified', before: 'before\n', after: 'after\n', binary: false, truncated: false, unavailableReason: null })
     assert.equal((await fetch(url.replace('result.txt', '..%2Fresult.txt'), { headers: { authorization: `Bearer ${allowed.token}` } })).status, 400)
     const accepted = await invoke('issue.accept', { issueId: issue.id, deliveryId: detail.deliveries[0]!.id, expectedIssueVersion: detail.issue.version }) as Issue
-    const projectedStatus = async () => ((await invoke('issue.list', { projectId: project.id })) as { items: Array<Issue & { applicationStatus: string | null }> }).items.find(item => item.id === issue.id)?.applicationStatus
-    assert.equal(await projectedStatus(), null)
-    let candidate = await invoke('application.prepare', { issueId: issue.id, deliveryId: detail.deliveries[0]!.id, expectedIssueVersion: accepted.version }, 'review-candidate') as { id: string; status: string; expectedTarget: string | null }
-    const readyDeadline = Date.now() + 8_000
-    while (candidate.status !== 'ready') {
-      if (Date.now() > readyDeadline || ['failed', 'conflict'].includes(candidate.status)) assert.fail(JSON.stringify(candidate))
-      await new Promise(resolve => setTimeout(resolve, 40))
-      candidate = app.domain.getApplication(candidate.id)
-    }
-    assert.equal(await projectedStatus(), 'ready')
-    await invoke('application.apply', { applicationId: candidate.id, expectedTarget: candidate.expectedTarget }, 'review-apply')
-    const applyDeadline = Date.now() + 8_000
-    while (app.domain.getApplication(candidate.id).status !== 'applied') {
-      if (Date.now() > applyDeadline) assert.fail('Application did not finish')
-      await new Promise(resolve => setTimeout(resolve, 40))
-    }
-    assert.equal(await projectedStatus(), 'applied')
+    const projectedApplied = async () => ((await invoke('issue.list', { projectId: project.id })) as { items: Issue[] }).items.find(item => item.id === issue.id)?.applied ?? null
+    assert.equal(await projectedApplied(), null)
+    const marked = await invoke('issue.markApplied', { issueId: issue.id, expectedIssueVersion: accepted.version }, 'review-applied') as Issue
+    assert.ok(marked.applied)
+    assert.ok(await projectedApplied())
+    // Marking never writes project bytes.
+    assert.equal(await readFile(join(target, 'result.txt'), 'utf8'), 'before\n')
   } finally {
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))

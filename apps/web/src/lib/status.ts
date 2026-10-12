@@ -1,5 +1,4 @@
 import type {
-  ApplicationStatus,
   Evidence,
   FileChange,
   IssueStatus,
@@ -37,17 +36,6 @@ const RUN_STATUS: Record<RunStatus, StatusMeta> = {
   recovery_required: { label: '待恢复', color: 'var(--st-fail)' },
 }
 
-const APPLICATION_STATUS: Record<ApplicationStatus, StatusMeta> = {
-  queued: { label: '正在排队准备', color: 'var(--st-queued)' },
-  integrating: { label: '正在准备候选', color: 'var(--st-running)' },
-  conflict: { label: '候选有冲突', color: 'var(--st-blocked)' },
-  ready: { label: '候选已就绪，尚未写入', color: 'var(--st-review)' },
-  applying: { label: '正在写入项目', color: 'var(--st-running)' },
-  applied: { label: '已写入项目', color: 'var(--st-ok)' },
-  failed: { label: '写入失败', color: 'var(--st-fail)' },
-  recovery_required: { label: '写入需要恢复', color: 'var(--st-fail)' },
-}
-
 const FALLBACK: StatusMeta = { label: '未知', color: 'var(--st-off)' }
 
 export function issueStatusMeta(status: string): StatusMeta {
@@ -58,39 +46,18 @@ export function runStatusMeta(status: string): StatusMeta {
   return (RUN_STATUS as Record<string, StatusMeta>)[status] ?? { ...FALLBACK, label: status }
 }
 
-export function applicationStatusMeta(status: string): StatusMeta {
-  return (APPLICATION_STATUS as Record<string, StatusMeta>)[status] ?? { ...FALLBACK, label: status }
-}
-
-/** 看板和列表上的可读状态。任务本身的 status 不变；已验收时用列表投影里的写入状态区分。 */
+/** 看板和列表上的可读状态。任务本身的 status 不变；已验收时用应用标记区分。 */
 export function issueBoardMeta(issue: {
   status: string
   accessMode?: string | null
-  applicationStatus?: ApplicationStatus | null
+  applied?: { at: string; revision: string | null } | null
 }): StatusMeta {
   if (issue.status !== 'accepted') return issueStatusMeta(issue.status)
   const reportOnly = issue.accessMode === 'read-only'
-  switch (issue.applicationStatus) {
-    case 'queued':
-    case 'integrating':
-      return { label: '正在准备候选', color: 'var(--st-running)' }
-    case 'ready':
-      return { label: '候选就绪', color: 'var(--st-review)' }
-    case 'applying':
-      return { label: '正在写入', color: 'var(--st-running)' }
-    case 'applied':
-      return { label: '已写入项目', color: 'var(--st-ok)' }
-    case 'conflict':
-      return { label: '候选有冲突', color: 'var(--st-blocked)' }
-    case 'failed':
-      return { label: '写入失败', color: 'var(--st-fail)' }
-    case 'recovery_required':
-      return { label: '写入需要恢复', color: 'var(--st-fail)' }
-    default:
-      return reportOnly
-        ? { label: '报告已验收', color: 'var(--st-ok)' }
-        : { label: '已验收·尚未写入', color: 'var(--st-ok)' }
-  }
+  if (reportOnly) return { label: '报告已验收', color: 'var(--st-ok)' }
+  return issue.applied
+    ? { label: '已写入项目', color: 'var(--st-ok)' }
+    : { label: '已验收·尚未写入', color: 'var(--st-ok)' }
 }
 
 export const FILE_CHANGE_KIND: Record<FileChange['kind'], string> = {

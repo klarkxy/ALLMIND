@@ -1,6 +1,5 @@
 import { cp, lstat, mkdir, open, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { fromPosix } from './paths.ts'
 
 export type DurabilityLevel = 'file-sync' | 'directory-sync'
 
@@ -38,20 +37,6 @@ export async function copyTree(src: string, dest: string): Promise<void> {
       return base !== '.git'
     },
   })
-}
-
-export async function emptyDirKeepGit(dir: string): Promise<void> {
-  const { readdir } = await import('node:fs/promises')
-  const names = await readdir(dir)
-  await Promise.all(
-    names
-      .filter((name) => name !== '.git')
-      .map((name) => rmRetry(join(dir, name))),
-  )
-}
-
-export function posixJoin(root: string, posixPath: string): string {
-  return join(root, fromPosix(posixPath))
 }
 
 /** Write a file and flush it. Directory sync is attempted and reported, never invented. */

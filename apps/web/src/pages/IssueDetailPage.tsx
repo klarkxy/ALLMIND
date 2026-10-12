@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { motion } from 'motion/react'
 import { X } from 'lucide-react'
 import {
-  applicationsApi,
   isConflict,
   issuesApi,
   newIdempotencyKey,
@@ -12,7 +11,7 @@ import {
   checkpointFileUrl,
 } from '@/api/client'
 import { useEventStream, useNow, useQuery } from '@/api/hooks'
-import type { Application, Delivery, IssueDetail, Profile, Run, RunCheckpoint } from '@/api/types'
+import type { Delivery, Issue, IssueDetail, Profile, Project, Run, RunCheckpoint } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
 import { DeliveryReview } from '@/components/DeliveryReview'
 import { Dialog } from '@/components/Dialog'
@@ -26,11 +25,12 @@ import { StatusIcon } from '@/components/StatusIcon'
 import { useToast } from '@/components/Toast'
 import { Dot, EmptyState, ErrorBox, Field, IdTag, JsonDetails, LoadingBlock, StatusPill } from '@/components/ui'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { cn, shortIssueId } from '@/lib/utils'
-import { describeStage, latestReadyApplication } from '@/lib/stage'
-import { applicationStatusMeta, EVIDENCE_KIND, EVIDENCE_OUTCOME, FILE_CHANGE_KIND, issueStatusMeta, runStatusMeta } from '@/lib/status'
+import { describeStage } from '@/lib/stage'
+import { EVIDENCE_KIND, EVIDENCE_OUTCOME, FILE_CHANGE_KIND, issueStatusMeta, runStatusMeta } from '@/lib/status'
 import { formatBytes, formatDateTime, formatDuration, timeAgo } from '@/lib/time'
 import { useProjectTasks } from '@/lib/useProjectTasks'
 
@@ -61,7 +61,7 @@ function isTab(value: string | null): value is TabId {
   return value === 'run' || value === 'review' || value === 'brief' || value === 'history'
 }
 
-const DIALOG_IDS = ['cancel', 'retry', 'accept', 'rework', 'evaluate', 'integrate'] as const
+const DIALOG_IDS = ['cancel', 'retry', 'accept', 'rework', 'evaluate', 'applied'] as const
 type DialogId = (typeof DIALOG_IDS)[number]
 
 export function IssueDetailPage() {
@@ -73,14 +73,12 @@ export function IssueDetailPage() {
   const detail = useQuery(() => issuesApi.detail(issueId), [issueId])
   const profiles = useQuery(() => profilesApi.list(), [])
   const [dialog, setDialog] = useState<DialogId | null>(null)
-  const [applyTarget, setApplyTarget] = useState<Application | null>(null)
   const requestedTab = params.get('tab')
   const requestedDialog = params.get('dialog')
   const [stickyTab, setStickyTab] = useState<TabId | null>(null)
   useEffect(() => {
     setStickyTab(null)
     setDialog(null)
-    setApplyTarget(null)
   }, [issueId])
   useEffect(() => {
     if (requestedDialog && (DIALOG_IDS as readonly string[]).includes(requestedDialog)) {
@@ -147,8 +145,7 @@ export function IssueDetailPage() {
       ? describeStage({
           status: issue.status,
           accessMode: issue.accessMode,
-          applications: data.applications,
-          acceptedDeliveryId: issue.acceptedDeliveryId,
+          applied: issue.applied,
           pendingQuestions: data.questions.length,
           failureDiagnostic,
         })
@@ -157,9 +154,10 @@ export function IssueDetailPage() {
   const canRetry = issue?.status === 'failed'
   const canReview = issue?.status === 'awaiting_review'
   const canEvaluate = !!data && data.runs.length > 0 && issue?.status !== 'cancelled'
-  const canIntegrate = !!data && data.deliveries.length > 0 && issue?.status === 'accepted'
   const reportOnly = issue?.accessMode === 'read-only'
-  const readyToWrite = data && issue ? latestReadyApplication(data.applications, issue.acceptedDeliveryId) : null
+  const acceptedDelivery = data && issue ? data.deliveries.find((item) => item.id === issue.acceptedDeliveryId) : undefined
+  const canMarkApplied = !!issue && issue.status === 'accepted' && !issue.applied && !reportOnly
+    && (acceptedDelivery?.files.length ?? 0) > 0
   const tab: TabId = isTab(requestedTab)
     ? requestedTab
     : (stickyTab ?? preferredTab(issue?.status ?? 'queued', data?.questions.length ?? 0))
@@ -169,7 +167,7 @@ export function IssueDetailPage() {
   if (params.get('view') === 'list') backSearch.set('view', 'list')
   const backTo = `/issues${backSearch.toString() ? `?${backSearch.toString()}` : ''}`
 
-  const anyDialogOpen = dialog !== null || applyTarget !== null
+  const anyDialogOpen = dialog !== null
   useEffect(() => {
     function onKey(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape' || anyDialogOpen) return
@@ -324,12 +322,8 @@ export function IssueDetailPage() {
               {tab === 'review' ? (
                 <>
                   <DeliveriesPanel deliveries={data.deliveries} issue={data.issue} onAccept={() => setDialog('accept')} onRework={() => setDialog('rework')} />
-                  {issue.status === 'accepted' || data.applications.length > 0 ? (
-                    <ApplicationsPanel applications={data.applications} acceptedDeliveryId={issue.acceptedDeliveryId} onApply={setApplyTarget} />
-                  ) : data.deliveries.length > 0 ? (
-                    <Section title={null}>
-                      <p className="text-[12.5px] text-muted-foreground">验收之后，才可以准备写入项目的候选。准备和写入都要你单独确认。</p>
-                    </Section>
+                  {issue.status === 'accepted' && !reportOnly ? (
+                    <AppliedPanel issue={issue} project={project} onMark={() => setDialog('applied')} />
                   ) : null}
                 </>
               ) : null}
@@ -374,14 +368,9 @@ export function IssueDetailPage() {
                 </Button>
               </>
             ) : null}
-            {readyToWrite ? (
-              <Button size="sm" variant={reportOnly ? 'secondary' : 'default'} onClick={() => setApplyTarget(readyToWrite)}>
-                确认写入
-              </Button>
-            ) : null}
-            {canIntegrate ? (
-              <Button size="sm" variant={!readyToWrite && !reportOnly ? 'default' : 'secondary'} onClick={() => setDialog('integrate')}>
-                {reportOnly ? '准备候选（可选）' : '准备候选'}
+            {canMarkApplied ? (
+              <Button size="sm" variant="secondary" onClick={() => setDialog('applied')}>
+                标记已应用
               </Button>
             ) : null}
             <span className="spacer" />
@@ -401,8 +390,7 @@ export function IssueDetailPage() {
             <AcceptDialog open={dialog === 'accept'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('交付已验收'); detail.refetch() }} onConflict={handleActionError} />
             <ReworkDialog open={dialog === 'rework'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('已发回返工'); detail.refetch() }} onConflict={handleActionError} />
             <EvaluateDialog open={dialog === 'evaluate'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('评价已保存'); detail.refetch() }} onConflict={handleActionError} />
-            <IntegrateDialog open={dialog === 'integrate'} onClose={() => setDialog(null)} data={data} onDone={() => { setDialog(null); toast.notify('已创建候选'); detail.refetch() }} onConflict={handleActionError} />
-            <ApplyDialog application={applyTarget} onClose={() => setApplyTarget(null)} onDone={() => { setApplyTarget(null); toast.notify('已请求写入项目'); detail.refetch() }} />
+            <MarkAppliedDialog open={dialog === 'applied'} onClose={() => setDialog(null)} data={data} project={project} onDone={() => { setDialog(null); toast.notify('已标记为已应用'); detail.refetch() }} onConflict={handleActionError} />
           </>
         ) : null}
       </motion.div>
@@ -1040,6 +1028,7 @@ function EvaluationPanel({
           {evaluation.comment ? <p className="prose">{evaluation.comment}</p> : null}
           <p className="muted small">
             记在{profile ? `「${profile.name}」` : '对应执行配置'}的这一版配置上。评价时间 {formatDateTime(evaluation.createdAt)}。
+            {evaluation.evaluatorRef ? `评价人 ${evaluation.evaluatorRef}。` : ''}
           </p>
         </div>
       ) : (
@@ -1054,115 +1043,46 @@ function EvaluationPanel({
   )
 }
 
-function ApplicationsPanel({
-  applications,
-  acceptedDeliveryId,
-  onApply,
+function AppliedPanel({
+  issue,
+  project,
+  onMark,
 }: {
-  applications: Application[]
-  acceptedDeliveryId: string | null
-  onApply: (application: Application) => void
+  issue: Issue
+  project: Project | undefined
+  onMark: () => void
 }) {
-  const [expanded, setExpanded] = useState<string | null>(null)
-  const writable = latestReadyApplication(applications, acceptedDeliveryId)
-  const hasObsolete = applications.some((item) => item.deliveryId !== acceptedDeliveryId)
+  const applied = issue.applied
+  const canMark = !applied && project !== undefined
   return (
-    <Section title="写入项目" count={applications.length} aria-label="写入项目">
-      <p className="muted small">
-        只有当前验收的交付可以准备和写入。
-        {hasObsolete ? '更早的候选留在这里作记录，不能再确认写入。' : '候选准备好之后，仍要你确认才会改本地项目。'}
-      </p>
-      {applications.length === 0 ? <EmptyState title="还没有候选" /> : (
-        <ul className="list-plain">
-          {[...applications].reverse().map((application) => {
-            const meta = applicationStatusMeta(application.status)
-            const current = acceptedDeliveryId !== null && application.deliveryId === acceptedDeliveryId
-            const troubled = ['failed', 'recovery_required', 'conflict'].includes(application.status)
-            return (
-              <li key={application.id}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusPill label={meta.label} color={meta.color} />
-                  {current ? null : <span className="pill">更早的交付，不能再写入</span>}
-                  <span className="ml-auto flex items-center gap-2">
-                    <Button variant="ghost" size="sm" aria-expanded={expanded === application.id} onClick={() => setExpanded((currentId) => (currentId === application.id ? null : application.id))}>
-                      {expanded === application.id ? '收起' : '诊断'}
-                    </Button>
-                    {writable?.id === application.id ? (
-                      <Button size="sm" variant="secondary" onClick={() => onApply(application)}>确认写入</Button>
-                    ) : null}
-                  </span>
-                </div>
-                <dl className="kv" style={{ marginTop: 6 }}>
-                  <dt>目标</dt>
-                  <dd className="mono">{application.expectedTarget ?? '由服务根据项目决定'}</dd>
-                  {application.resultTarget ? (
-                    <>
-                      <dt>实际结果</dt>
-                      <dd className="mono">{application.resultTarget}</dd>
-                    </>
-                  ) : null}
-                </dl>
-                {troubled && application.diagnostic ? (
-                  <div className="error-box" style={{ marginTop: 6 }}>
-                    {application.diagnostic}
-                    {application.status === 'recovery_required' ? (
-                      <div className="small" style={{ marginTop: 4 }}>目标项目可能停在中间状态。重启服务不会自动解除。</div>
-                    ) : null}
-                  </div>
-                ) : null}
-                {current && troubled && application.status !== 'recovery_required' ? <p className="muted small">看完诊断后，可以再准备一个新的候选。</p> : null}
-                {expanded === application.id ? <ApplicationDiagnostics key={application.id} applicationId={application.id} /> : null}
-              </li>
-            )
-          })}
-        </ul>
+    <Section title="写入项目" aria-label="写入项目">
+      {applied ? (
+        <dl className="kv">
+          <dt>状态</dt>
+          <dd><StatusPill label="已应用" color="var(--st-ok)" /></dd>
+          <dt>时间</dt>
+          <dd>{formatDateTime(applied.at)}</dd>
+          {applied.revision ? (
+            <>
+              <dt>提交</dt>
+              <dd className="mono">{applied.revision}</dd>
+            </>
+          ) : null}
+        </dl>
+      ) : (
+        <>
+          <p className="muted small">
+            交付还没有标记为已应用。Lachesis 不写项目文件——由主代理应用交付后在这里标记
+            {project?.kind === 'git' ? '，并提供目标分支上的提交。' : '。'}
+          </p>
+          {canMark ? (
+            <div className="mt-3">
+              <Button size="sm" variant="secondary" onClick={onMark}>标记已应用</Button>
+            </div>
+          ) : null}
+        </>
       )}
     </Section>
-  )
-}
-
-function ApplicationDiagnostics({ applicationId }: { applicationId: string }) {
-  const detail = useQuery(() => applicationsApi.detail(applicationId), [applicationId])
-  const verification = useQuery(() => applicationsApi.verification(applicationId), [applicationId])
-  return (
-    <div style={{ marginTop: 8 }}>
-      {detail.error ? <ErrorBox error={detail.error} onRetry={detail.refetch} /> : null}
-      {detail.loading && !detail.data ? <LoadingBlock label="正在加载候选…" /> : null}
-      {detail.data ? (
-        detail.data.evidence.length > 0 ? (
-          <ul className="list-plain">
-            {detail.data.evidence.map((evidence, index) => {
-              const outcome = EVIDENCE_OUTCOME[evidence.outcome]
-              return (
-                <li key={index} className="flex items-baseline gap-2">
-                  <Dot color={outcome.color} />
-                  <span>{evidence.label}<span className="muted">（{EVIDENCE_KIND[evidence.kind]} · {outcome.label}）</span></span>
-                </li>
-              )
-            })}
-          </ul>
-        ) : <p className="muted small">这个候选没有另外的证据记录。</p>
-      ) : null}
-      {verification.error ? <ErrorBox error={verification.error} onRetry={verification.refetch} /> : null}
-      {verification.data ? (
-        <details className="fold" open>
-          <summary>验证命令{verification.data.exitCode === 0 ? '通过' : '没有通过'}</summary>
-          <dl className="kv">
-            <dt>命令</dt>
-            <dd className="mono">{verification.data.command.join(' ')}</dd>
-            <dt>结束</dt>
-            <dd>{verification.data.exitCode === null ? '没有退出码' : `退出码 ${verification.data.exitCode}`}{verification.data.signal ? ` · 信号 ${verification.data.signal}` : ''}</dd>
-            <dt>时间</dt>
-            <dd>{formatDateTime(verification.data.startedAt)} — {formatDateTime(verification.data.finishedAt)}</dd>
-          </dl>
-          <p className="small">{verification.data.summary}</p>
-          {verification.data.truncated ? <p className="notice-box small">日志被截断了，省略了 {formatBytes(verification.data.omittedBytes)}。下面保留开头和结尾。</p> : null}
-          <pre className="verification-output">{verification.data.output || '没有输出'}</pre>
-        </details>
-      ) : verification.data === null && !verification.loading && !verification.error ? (
-        <p className="muted small">还没有验证命令的记录。</p>
-      ) : null}
-    </div>
   )
 }
 
@@ -1426,25 +1346,32 @@ function EvaluateDialog({ open, onClose, data, onDone, onConflict }: ActionDialo
   )
 }
 
-function IntegrateDialog({ open, onClose, data, onDone, onConflict }: ActionDialogProps) {
+function MarkAppliedDialog({
+  open,
+  onClose,
+  data,
+  project,
+  onDone,
+  onConflict,
+}: ActionDialogProps & { project: Project | undefined }) {
   const version = useActionVersion(open, data)
-  const [deliveryId, setDeliveryId] = useState('')
+  const [revision, setRevision] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
-  const [idemKey, setIdemKey] = useState('')
+  const git = project?.kind === 'git'
   useEffect(() => {
     if (open) {
-      setDeliveryId(data.issue.acceptedDeliveryId ?? '')
+      setRevision('')
       setError(null)
-      setIdemKey(newIdempotencyKey())
     }
   }, [open, data.issue.id])
   async function confirm() {
-    if (!deliveryId || busy) return
+    if (busy) return
+    if (git && !revision.trim()) return
     setBusy(true)
     setError(null)
     try {
-      await issuesApi.integrate(data.issue.id, deliveryId, version.current, idemKey)
+      await issuesApi.markApplied(data.issue.id, git ? revision.trim() : null, version.current)
       onDone()
     } catch (err) {
       if (!onConflict(err)) setError(err)
@@ -1452,50 +1379,14 @@ function IntegrateDialog({ open, onClose, data, onDone, onConflict }: ActionDial
       setBusy(false)
     }
   }
-  const accepted = data.deliveries.find((item) => item.id === data.issue.acceptedDeliveryId)
   return (
-    <Dialog open={open} onClose={onClose} title="准备写入候选" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>取消</Button><Button onClick={() => void confirm()} disabled={!deliveryId || busy}>{busy ? '正在准备…' : '创建候选'}</Button></>}>
-      <p style={{ marginTop: 0 }}>这一步只准备候选，不会改本地项目。候选就绪后，还要你再确认一次才会写入。只读报告可以不进行这一步。更早的交付不能再准备写入。</p>
-      {accepted ? (
-        <p>使用当前验收的交付，时间 {formatDateTime(accepted.createdAt)}。</p>
-      ) : (
-        <p>当前没有已验收的交付，不能准备候选。</p>
-      )}
-      {error ? <ErrorBox error={error} /> : null}
-    </Dialog>
-  )
-}
-
-function ApplyDialog({
-  application,
-  onClose,
-  onDone,
-}: {
-  application: Application | null
-  onClose: () => void
-  onDone: () => void
-}) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
-  useEffect(() => {
-    if (application) setError(null)
-  }, [application])
-  async function confirm() {
-    if (!application || busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await applicationsApi.apply(application.id, application.expectedTarget, newIdempotencyKey())
-      onDone()
-    } catch (err) {
-      setError(err)
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Dialog open={application !== null} onClose={onClose} title="确认写入项目" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>先不写入</Button><Button onClick={() => void confirm()} disabled={busy}>{busy ? '正在写入…' : '确认写入'}</Button></>}>
-      <p style={{ marginTop: 0 }}>这一步会把已就绪的候选写进本地项目。目标：{application?.expectedTarget ?? '由服务根据项目决定'}。</p>
+    <Dialog open={open} onClose={onClose} title="标记已应用" busy={busy} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>取消</Button><Button onClick={() => void confirm()} disabled={busy || (git && !revision.trim())}>{busy ? '正在记录…' : '标记已应用'}</Button></>}>
+      <p style={{ marginTop: 0 }}>这一步只记录状态，不写项目文件。确认主代理已把验收的交付应用到了项目。</p>
+      {git ? (
+        <Field label="目标分支上的提交" htmlFor="ma-revision">
+          <Input id="ma-revision" className="font-mono" value={revision} onChange={(event) => setRevision(event.target.value)} placeholder="commit SHA 或引用" />
+        </Field>
+      ) : null}
       {error ? <ErrorBox error={error} /> : null}
     </Dialog>
   )

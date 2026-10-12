@@ -16,8 +16,11 @@ test('V5 migration keeps existing issues with empty references and attachments',
   // Downgrade to the V4 shape; V5 only adds references_json + issue_attachments.
   const v4 = new DatabaseSync(databasePath)
   v4.exec('ALTER TABLE issues DROP COLUMN references_json')
+  v4.exec('ALTER TABLE issues DROP COLUMN applied_at')
+  v4.exec('ALTER TABLE issues DROP COLUMN applied_revision')
+  v4.exec('ALTER TABLE evaluations DROP COLUMN evaluator_ref')
   v4.exec('DROP TABLE issue_attachments')
-  v4.prepare('DELETE FROM schema_migrations WHERE version = ?').run(5)
+  v4.prepare('DELETE FROM schema_migrations WHERE version >= ?').run(5)
   v4.close()
 
   const migrated = openDomain({ databasePath, recoverInterrupted: false })

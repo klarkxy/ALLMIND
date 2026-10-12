@@ -11,7 +11,6 @@ export type {
   AttendanceMode,
   IssueStatus,
   RunStatus,
-  ApplicationStatus,
   Project,
   Profile,
   ProfileRevision,
@@ -24,7 +23,6 @@ export type {
   Delivery,
   Evidence,
   Evaluation,
-  Application,
   IssueEvent,
   Page,
   ApiError,
@@ -41,14 +39,11 @@ export type {
   SchedulerSnapshot,
   RunCheckpoint,
   UpdateIssuePlanInput,
-  VerificationReport,
 } from '@lachesis/contracts'
 
 import type {
-  Application,
   Delivery,
   Evaluation,
-  Evidence,
   Id,
   ISODate,
   Issue,
@@ -92,7 +87,6 @@ export interface IssueDetail {
   runs: Run[]
   deliveries: Delivery[]
   evaluation: Evaluation | null
-  applications: Application[]
   questions: PendingQuestion[]
   comments: IssueComment[]
 }
@@ -101,12 +95,6 @@ export interface IssueDetail {
 export interface RunDetail {
   run: Run
   facts: Record<string, unknown>
-}
-
-/** GET /applications/:id：Application 与验证证据。 */
-export interface ApplicationDetail {
-  application: Application
-  evidence: Evidence[]
 }
 
 /** POST /runs/:id/messages 的"存储 vs 送达"结果。 */
@@ -156,6 +144,4 @@ export interface DeliveryFileReview {
 }
 
 /** UI projection; the core task state is unchanged. */
-export interface IssueListItem extends Issue {
-  applicationStatus?: import('@lachesis/contracts').ApplicationStatus | null
-}
+export type IssueListItem = Issue

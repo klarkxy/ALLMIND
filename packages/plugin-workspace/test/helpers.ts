@@ -39,22 +39,6 @@ export async function write(dir: string, rel: string, content: string | Uint8Arr
 
 export const stopped = { rangeExited: true as const }
 
-export function verifyNotContaining(file: string, needle: string): string[] {
-  return [
-    process.execPath,
-    '-e',
-    `const fs=require('node:fs');const t=fs.readFileSync(${JSON.stringify(file)},'utf8');if(t.includes(${JSON.stringify(needle)}))process.exit(1)`,
-  ]
-}
-
-export function verifyFileExists(file: string): string[] {
-  return [
-    process.execPath,
-    '-e',
-    `require('node:fs').accessSync(${JSON.stringify(file)})`,
-  ]
-}
-
 export async function makeWorkspace(prefix: string): Promise<{
   root: string
   storeRoot: string

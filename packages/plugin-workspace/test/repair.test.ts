@@ -48,7 +48,7 @@ test('canonical target lock serializes aliases and nested roots', async (t) => {
   assert.deepEqual(events, ['first-enter', 'first-exit', 'second-enter'])
 })
 
-test('files candidate rejects drift in an untouched file', { timeout: 60_000 }, async (t) => {
+test('freezing never writes the project target', { timeout: 60_000 }, async (t) => {
   const ctx = await makeWorkspace('lachesis-digest-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'changed.txt', 'base')
@@ -56,34 +56,17 @@ test('files candidate rejects drift in an untouched file', { timeout: 60_000 }, 
   const run = await ctx.ws.prepareRun({ runId: 'run-digest', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
   await write(run.workspacePath, 'changed.txt', 'candidate')
   await ctx.ws.freezeDelivery({ runId: 'run-digest', deliveryId: 'del-digest', worker: stopped })
-  const integrated = await ctx.ws.integrate({ applicationId: 'app-digest', deliveryId: 'del-digest',
-    projectRoot: ctx.projectRoot, targetBranch: null, verificationCommand: null })
-  assert.equal(integrated.status, 'ready')
-  await write(ctx.projectRoot, 'untouched.txt', 'external')
-  const applied = await ctx.ws.apply({ applicationId: 'app-digest', expectedTarget: integrated.expectedTarget,
-    verificationCommand: null })
-  assert.equal(applied.status, 'failed')
-  assert.match(applied.diagnostic ?? '', /external changes/)
   assert.equal(await readFile(join(ctx.projectRoot, 'changed.txt'), 'utf8'), 'base')
+  assert.equal(await readFile(join(ctx.projectRoot, 'untouched.txt'), 'utf8'), 'old')
 })
 
-test('legacy candidate requires reprepare and rework refuses a modified baseline', { timeout: 60_000 }, async (t) => {
+test('rework refuses a modified baseline', { timeout: 60_000 }, async (t) => {
   const ctx = await makeWorkspace('lachesis-legacy-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.txt', 'base')
   const run = await ctx.ws.prepareRun({ runId: 'run-legacy', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
   await write(run.workspacePath, 'app.txt', 'candidate')
   await ctx.ws.freezeDelivery({ runId: 'run-legacy', deliveryId: 'del-legacy', worker: stopped })
-  const integrated = await ctx.ws.integrate({ applicationId: 'app-legacy', deliveryId: 'del-legacy',
-    projectRoot: ctx.projectRoot, targetBranch: null, verificationCommand: null })
-  const metadata = join(ctx.storeRoot, 'integrations', 'app-legacy', 'meta.json')
-  const record = JSON.parse(await readFile(metadata, 'utf8')) as Record<string, unknown>
-  delete record.targetDigest
-  await writeFile(metadata, JSON.stringify(record))
-  const applied = await ctx.ws.apply({ applicationId: 'app-legacy', expectedTarget: integrated.expectedTarget,
-    verificationCommand: null })
-  assert.equal(applied.status, 'failed')
-  assert.match(applied.diagnostic ?? '', /reprepare|new candidate/i)
   assert.equal(await readFile(join(ctx.projectRoot, 'app.txt'), 'utf8'), 'base')
   assert.ok(run.baselineId)
   const captured = JSON.parse(await readFile(join(ctx.storeRoot, 'baselines', run.baselineId, 'manifest.json'), 'utf8')) as {
@@ -110,59 +93,7 @@ test('snapshot refuses linked managed files before copying', async (t) => {
     projectRoot: ctx.projectRoot, targetBranch: null }), /symbolic link/)
 })
 
-test('verification retains late failure, bounds output and redacts secret', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-verify-')
-  t.after(ctx.cleanup)
-  await write(ctx.projectRoot, 'app.txt', 'base')
-  const run = await ctx.ws.prepareRun({ runId: 'run-verify', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
-  await write(run.workspacePath, 'app.txt', 'candidate')
-  await ctx.ws.freezeDelivery({ runId: 'run-verify', deliveryId: 'del-verify', worker: stopped })
-  const secret = 'lachesis-test-secret-123456'
-  const jsonPassword = 'synthetic-review-password-123'
-  const jsonToken = 'synthetic-review-token-456'
-  const code = `process.stdout.write('a'.repeat(1200000)); process.stderr.write('\\nnot ok late case\\nError: expected 1 actual 2\\nBearer ${secret}\\n' + JSON.stringify({password:'${jsonPassword}',access_token:'${jsonToken}'})); process.exit(1)`
-  const result = await ctx.ws.integrate({ applicationId: 'app-verify', deliveryId: 'del-verify',
-    projectRoot: ctx.projectRoot, targetBranch: null, verificationCommand: [process.execPath, '-e', code] })
-  assert.equal(result.status, 'failed')
-  const report = await ctx.ws.readVerification('app-verify')
-  assert.ok(report)
-  assert.equal(report.truncated, true)
-  assert.ok(report.omittedBytes > 0)
-  assert.ok(Buffer.byteLength(report.output) < 1024 * 1024)
-  assert.match(report.summary, /late case/)
-  assert.match(report.summary, /expected 1 actual 2/)
-  assert.doesNotMatch(report.output, new RegExp(secret))
-  assert.doesNotMatch(report.output, new RegExp(jsonPassword))
-  assert.doesNotMatch(report.output, new RegExp(jsonToken))
-  assert.doesNotMatch(JSON.stringify(report), new RegExp(jsonPassword))
-  assert.doesNotMatch(JSON.stringify(report), new RegExp(jsonToken))
-  assert.doesNotMatch(result.diagnostic ?? '', new RegExp(secret))
-  assert.doesNotMatch(result.diagnostic ?? '', new RegExp(jsonPassword))
-  assert.doesNotMatch(result.diagnostic ?? '', new RegExp(jsonToken))
-  assert.equal(report.exitCode, 1)
-  assert.equal(report.command[0], process.execPath)
-  assert.ok((await readFile(join(ctx.storeRoot, 'integrations', 'app-verify', 'verification.json'), 'utf8')).includes('late case'))
-})
-
-test('verification readback chooses apply phase after successful apply', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-verify-phase-')
-  t.after(ctx.cleanup)
-  await write(ctx.projectRoot, 'app.txt', 'base')
-  const run = await ctx.ws.prepareRun({ runId: 'run-phase', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
-  await write(run.workspacePath, 'app.txt', 'candidate')
-  await ctx.ws.freezeDelivery({ runId: 'run-phase', deliveryId: 'del-phase', worker: stopped })
-  const integrated = await ctx.ws.integrate({ applicationId: 'app-phase', deliveryId: 'del-phase',
-    projectRoot: ctx.projectRoot, targetBranch: null,
-    verificationCommand: [process.execPath, '-e', "console.log('integration-phase')"] })
-  assert.equal(integrated.status, 'ready')
-  assert.match((await ctx.ws.readVerification('app-phase'))?.output ?? '', /integration-phase/)
-  const applied = await ctx.ws.apply({ applicationId: 'app-phase', expectedTarget: integrated.expectedTarget,
-    verificationCommand: [process.execPath, '-e', "console.log('apply-phase')"] })
-  assert.equal(applied.status, 'applied')
-  assert.match((await ctx.ws.readVerification('app-phase'))?.output ?? '', /apply-phase/)
-})
-
-test('timed-out verification process never reports a successful completion', { timeout: 20_000 }, async (t) => {
+test('timed-out managed process never reports a successful completion', { timeout: 20_000 }, async (t) => {
   const ctx = await makeWorkspace('lachesis-timeout-')
   t.after(ctx.cleanup)
   try {

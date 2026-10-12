@@ -27,9 +27,9 @@ operator actions. Query results are `{ data: { items, nextCursor } }`.
 | `POST /profiles/capabilities` | local browser operator only; `{ providerRef, modelId }` probes a prompt-free ACP session and returns available `reasoningOptions` |
 | `PATCH /profiles/:id` | partial profile edit plus `expectedRevision` |
 | `GET /profiles/:id/history` | per-revision score, count, and contributing issue IDs |
-| `GET /issues?projectId=&status=&cursor=` / `POST /issues` | paged `Issue` list with `applicationStatus` for the latest candidate of its currently accepted delivery, or `null` / `CreateIssueInput` |
+| `GET /issues?projectId=&status=&cursor=` / `POST /issues` | paged `Issue` list; each `Issue` carries `applied` (`{ at, revision } | null`) once its accepted delivery is marked applied / `CreateIssueInput` |
 | `GET /deliveries/:id/review?path=` | `delivery.read` plus project scope; manifest-member comparison from frozen input and result: `{ path, kind, before, after, binary, truncated, unavailableReason }`; content above 128 KB per side is omitted and marked; historical files without an immutable per-file baseline cannot be compared |
-| `GET /issues/:id` | `{ issue, runs, deliveries, evaluation, applications, questions, comments, checkpoints }` |
+| `GET /issues/:id` | `{ issue, runs, deliveries, evaluation, questions, comments, checkpoints }` |
 | `PATCH /issues/:id/plan` | `{ expectedIssueVersion, dependsOn?, ownedPaths?, readOnlyPaths? }`; only queued/blocked Issues with no previous Run |
 | `GET /issues/:id/checkpoints` | immutable unfinished artifacts; never accepted Deliveries |
 | `POST /issues/:id/resume` | `{ checkpointId, expectedIssueVersion }`; explicit new Run seeded from a confirmed stopped checkpoint |
@@ -39,10 +39,7 @@ operator actions. Query results are `{ data: { items, nextCursor } }`.
 | `POST /issues/:id/accept` | `{ deliveryId, expectedIssueVersion }` |
 | `POST /issues/:id/rework` | `{ deliveryId, instructions, expectedIssueVersion }` |
 | `PUT /issues/:id/evaluation` | `{ runId, deliveryId?, score, comment, expectedIssueVersion }` |
-| `POST /issues/:id/integrations` | `{ deliveryId, expectedIssueVersion }`; create a candidate |
-| `GET /applications/:id` | `Application` and verification evidence |
-| `GET /applications/:id/verification` | bounded redacted `VerificationReport` with exit status, retained output and truncation metadata, or null; apply report takes precedence when present |
-| `POST /applications/:id/apply` | `{ expectedTarget }`; explicit local apply |
+| `POST /issues/:id/applied` | `{ revision?, expectedIssueVersion }`; record that the main agent applied the accepted delivery; git projects require `revision` resolving to a commit on the target branch, files projects take none |
 | `GET /runs/:id` | `Run` and observed execution facts |
 | `POST /runs/:id/checkpoint` | freeze failed/cancelled unfinished work only after durable managed-range exit proof; repeated request returns the existing checkpoint |
 | `GET /runs/:id/events?after=` | durable observations from that Run |
@@ -53,8 +50,8 @@ operator actions. Query results are `{ data: { items, nextCursor } }`.
 | `GET /deliveries/:id/files/:path` | authorized content-addressed file download |
 | `GET /checkpoints/:id/files/:path` | authorized unfinished artifact download; separate identity from Deliveries |
 
-`Idempotency-Key` is required on issue creation, evaluation, integration, and
-application requests. A repeated key with the same actor, project, operation,
+`Idempotency-Key` is required on issue creation and evaluation requests.
+A repeated key with the same actor, project, operation,
 and body returns the same stored entity at its current state; a different body conflicts. Every state
 changing request checks the caller's project and action scope. A stale expected
 version returns HTTP 409 with a stable error code. The API never exposes a
@@ -72,9 +69,16 @@ attachment bytes at creation and stores them in the data dir; `Issue` exposes
 only `attachments` metadata (`name`, `size`, `sha256`), never bytes. Before each
 Run starts, attachments are materialized read-only style under the workspace
 `.lachesis-refs/` directory, which never enters a delivery or checkpoint.
-Dependency release still requires the exact accepted file-changing Delivery to
-have been applied. Repreparing against a changed target creates a new Application
-identity and requires a new explicit apply request; prior verification is not reused.
+
+Lachesis never writes the project target: the main agent applies an accepted
+delivery itself and reports it with `POST /issues/:id/applied`. The marker is
+`Issue.applied` (`{ at, revision } | null`); re-marking overwrites it. For git
+projects the revision must resolve to a commit that is an ancestor of the
+target branch — a full SHA is stored — because dependent issues are prepared
+from committed history. Reworking an accepted issue clears the marker.
+Dependency release requires the dependency to be `accepted` and, when its
+accepted delivery changes files, to carry the applied marker; a zero-file
+accepted delivery releases dependents immediately.
 
 Capacity counts include starting, running, waiting-for-input, cancelling and
 unconfirmed-recovery Runs. Service restart does not establish managed-range exit
@@ -105,9 +109,9 @@ that grant is rejected. Project creation, Profile creation and edits, model
 capability probes, global scheduler capacity, token management, and service
 shutdown stay with the local operator.
 
-Issue creation, evaluation, integration, and apply require `Idempotency-Key`.
+Issue creation and evaluation require `Idempotency-Key`.
 Repeat a key only with the same actor, project, operation, and body. Requests
-that send `expectedIssueVersion`, `expectedVersion`, or `expectedTarget` fail
+that send `expectedIssueVersion` or `expectedVersion` fail
 when the stored value has moved.
 
 Durable events stay on `GET /events` and `GET /events/stream`. Pass `projectId`
@@ -153,8 +157,9 @@ non-browser actors.
 | `answer` | `{ issueId, questionId, answers }` | resolves a pending permission/question; `answers` maps item ids to option ids (e.g. `{ "optionId": "allow" }`) |
 | `send` | `{ issueId, text }` | `{ commentId }`; reaches a live run or the next run's first prompt |
 | `rework` | `{ issueId, instructions, expectedVersion? }` | failed → comment + retry; `awaiting_review`/`accepted` → rework run from the relevant delivery; else `not_reworkable` |
-| `accept` | `{ issueId, deliveryId?, expectedVersion? }` | accepts the latest delivery of the current run |
-| `evaluate` | `{ issueId, score 1–5, comment?, runId?, deliveryId?, expectedVersion? }` | scores the accepted or latest delivery's run |
+| `accept` | `{ issueId, deliveryId?, expectedVersion?, applied?, revision? }` | accepts the latest delivery of the current run; `applied` or `revision` also records the applied marker (a revision implies applied) |
+| `mark_applied` | `{ issueId, revision?, expectedVersion? }` | records that the accepted delivery was applied to the project target; git projects require the target-branch commit |
+| `evaluate` | `{ issueId, score 1–5, comment?, runId?, deliveryId?, expectedVersion? }` | scores the accepted or latest delivery's run; `Evaluation.evaluatorRef` records the caller |
 | `cancel` | `{ issueId, expectedVersion? }` | requests cancellation |
 
 `expectedVersion` is optional everywhere; the server reads the current issue
@@ -162,10 +167,12 @@ version when it is omitted.
 
 `AgentStatus` is `{ issueId, title, status, version, done, needsInput, timedOut,
 currentRunId, latestDelivery: { deliveryId, runId, summary, fileCount } | null,
+applied: { at, revision } | null,
 pendingQuestions: { questionId, runId, items: { id, text, options,
 optionLabels }[] }[] }`. `done` means `awaiting_review`, `accepted`, `failed`,
 `cancelled` or `recovery_required`; `needsInput` means an unanswered question
 on the current run; `pendingQuestions` lists unanswered questions only.
+`applied` is the issue's applied marker.
 
 The MCP endpoint at `POST /mcp` registers exactly the tools above. It requires
 a Bearer credential (agent token or scoped token) and answers with

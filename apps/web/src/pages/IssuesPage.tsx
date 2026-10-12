@@ -715,7 +715,7 @@ function ProjectsDialog({
             <Input id="cp-branch" className="font-mono text-[12px]" value={targetBranch} onChange={(event) => setTargetBranch(event.target.value)} placeholder="main" />
           </Field>
         ) : null}
-        <Field label="验证命令（可选）" htmlFor="cp-verify" hint="准备候选和确认写入时会执行，例如测试脚本。">
+        <Field label="验证命令（可选）" htmlFor="cp-verify" hint="仅记录为项目元数据，Lachesis 不会执行它。">
           <Input id="cp-verify" className="font-mono text-[12px]" value={verifyCmd} onChange={(event) => setVerifyCmd(event.target.value)} placeholder="npm test" />
         </Field>
         {error ? <ErrorBox error={error} /> : null}

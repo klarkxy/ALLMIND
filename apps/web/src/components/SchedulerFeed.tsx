@@ -109,7 +109,7 @@ const REASON_META: Record<DispatchReason, { label: string; cls: string }> = {
   running: { label: '运行中', cls: 'bg-[#3b82f6]/15 text-[#3b82f6]' },
   needs_input: { label: '等待回答', cls: 'bg-status-needs-input/15 text-status-needs-input' },
   review: { label: '待验收', cls: 'bg-[#8f8cf7]/15 text-[#8f8cf7]' },
-  integration: { label: '等待写入', cls: 'bg-status-review/15 text-status-review' },
+  awaiting_applied: { label: '等待应用标记', cls: 'bg-status-review/15 text-status-review' },
   complete: { label: '已完成', cls: 'bg-status-accepted/15 text-status-accepted' },
   failed: { label: '失败', cls: 'bg-status-failed/15 text-status-failed' },
   cancelled: { label: '已取消', cls: 'bg-white/10 text-muted-foreground' },

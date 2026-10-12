@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assertRelativePosix, assertSafeId, isInside } from '../src/paths.ts'
 import { isSensitivePath } from '../src/filter.ts'
-import { parseArgv } from '../src/spawn.ts'
 import { WorkspaceError } from '../src/errors.ts'
 import { resolve } from 'node:path'
 
@@ -39,9 +38,4 @@ test('sensitive config names are filtered', () => {
   assert.equal(isSensitivePath('src/app.js'), false)
 })
 
-test('parseArgv refuses shell metacharacters and splits quotes', () => {
-  assert.deepEqual(parseArgv('node ./verify.js'), ['node', './verify.js'])
-  assert.deepEqual(parseArgv(['node', './verify.js']), ['node', './verify.js'])
-  assert.throws(() => parseArgv('node ./verify.js && rm -rf /'), WorkspaceError)
-  assert.throws(() => parseArgv('node ./verify.js | cat'), WorkspaceError)
-})
+

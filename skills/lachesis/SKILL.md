@@ -9,7 +9,7 @@ Lachesis is a local, persistent ticket system for coding workers. You are the ma
 
 ## Reaching Lachesis
 
-The service must already be running (`pnpm start` in the Lachesis repo; default `http://127.0.0.1:47831`). Use whichever entry point is available; they expose the same 13 tools with the same arguments.
+The service must already be running (`pnpm start` in the Lachesis repo; default `http://127.0.0.1:47831`). Use whichever entry point is available; they expose the same 14 tools with the same arguments.
 
 - **MCP tools** (`list_projects`, `dispatch`, `wait`, ...). Register the stdio shim as an MCP server: command `node <lachesis-repo>/apps/cli/dist/main.js mcp` (or `lachesis mcp` if the CLI is on PATH). It reads the local agent token from the Lachesis data directory; no configuration is needed.
 - **CLI** when MCP is not loaded or misbehaves: `lachesis <tool> [issueId] [--flags]` (or `node <lachesis-repo>/apps/cli/dist/main.js ...`). Output is JSON on stdout. Exit codes: 0 ok, 1 tool error (JSON on stderr), 2 usage error, 3 service not running or token missing. `lachesis <tool> --help` lists flags; structured arguments such as `answers` go through `--input '<json>'`.
@@ -27,7 +27,7 @@ Exit code 3 means start the service; do not retry in a loop and do not open the 
 4. **Answer** when `needsInput` is true: each entry in `pendingQuestions` is a permission or a question from the worker. Read `items[].text`, choose an option id from `items[].options` (labels in `optionLabels`), and call `answer` with `answers: { <itemId>: <optionId> }`. Reject actions that reach outside the ticket's scope. Unanswered requests eventually time out on their own; do not leave them pending on purpose.
 5. **Review.** When `status` is `awaiting_review`, call `get_result` for the summary, the worker's final response and the changed files; call it with `path` to compare one file before and after. If something looks off, `get_transcript` shows what the worker did. Never trust the worker's own claims; check the files.
 6. **Decide.**
-   - Good: apply the changes to the real project yourself (write the files from `get_result`, then build and test as you normally would), then `accept`.
+   - Good: apply the changes to the real project yourself (write the files from `get_result`, then build and test as you normally would), then `accept` with `applied: true`. In a git project, commit to the target branch first and pass that commit as `revision`; Lachesis checks it is on the branch. If you accept before applying, call `mark_applied` once the change has landed. Tickets that `dependsOn` this one wait until it is applied (or its delivery changed no files), so their workspaces start from your applied result.
    - Needs changes: `rework` with concrete instructions; the worker continues from its frozen delivery. On a `failed` ticket, `rework` retries with your instructions.
    - Extra guidance while the worker is still running: `send`.
    - No longer wanted: `cancel`.

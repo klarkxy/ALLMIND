@@ -197,71 +197,7 @@ test('checkpoint continuation needs recorded exit proof and never becomes a Deli
   assert.equal(profile.id, claim.run.profileId)
 })
 
-test('repreparation creates a fresh candidate and fences the prior ready candidate', (t) => {
-  const { domain } = openTemp(t)
-  const { issue } = seedBasic(domain)
-  const claim = domain.claimNextReadyIssue(workerA)!
-  const done = domain.completeRun(workerA, claim.run.id, claim.generation, delivery())
-  const issueVersion = domain.acceptIssue(operator, issue.id, done.id, domain.getIssue(issue.id).version).version
-  const first = domain.createIntegration(operator, issue.id, done.id, issueVersion, idem('first'))
-  domain.reportApplicationOutcome(workerA, first.id, { status: 'ready' })
-  const second = domain.createIntegration(operator, issue.id, done.id, issueVersion, idem('second'))
-  assert.notEqual(first.id, second.id)
-  assert.equal(domain.getApplication(first.id).status, 'failed')
-  assert.equal(domain.getApplication(second.id).status, 'queued')
-  assert.throws(() => domain.applyApplication(operator, first.id, null, idem('old')),
-    (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict)
-})
-
-test('queued preparation restarts as failed and cannot receive a late outcome', (t) => {
-  const { domain, databasePath } = openTemp(t, false)
-  const { issue } = seedBasic(domain)
-  const claim = domain.claimNextReadyIssue(workerA)!
-  const done = domain.completeRun(workerA, claim.run.id, claim.generation, delivery())
-  const accepted = domain.acceptIssue(operator, issue.id, done.id, domain.getIssue(issue.id).version)
-  const queued = domain.createIntegration(operator, issue.id, done.id, accepted.version, idem('queued'))
-  domain.close()
-  const reopened = openDomain({ databasePath, recoverInterrupted: true })
-  t.after(() => reopened.close())
-  assert.equal(reopened.getApplication(queued.id).status, 'failed')
-  assert.match(reopened.getApplication(queued.id).diagnostic ?? '', /had not begun/i)
-  assert.throws(() => reopened.reportApplicationOutcome(workerA, queued.id, { status: 'ready' }),
-    (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict)
-  assert.equal(reopened.createIntegration(operator, issue.id, done.id, accepted.version, idem('replacement')).status, 'queued')
-})
-
-test('integrating crash fences the project target across issues until recovery', (t) => {
-  const { domain, databasePath } = openTemp(t, false)
-  const { project, profile, issue: one } = seedBasic(domain, 'One')
-  const two = domain.createIssue(operator, issueInput(project.id, profile.id, 'Two'), idem('two'))
-  const claims = [domain.claimNextReadyIssue(workerA)!, domain.claimNextReadyIssue(workerA)!]
-  const first = claims.find((claim) => claim.issue.id === one.id)!
-  const second = claims.find((claim) => claim.issue.id === two.id)!
-  const firstDelivery = domain.completeRun(workerA, first.run.id, first.generation, delivery('first'))
-  const secondDelivery = domain.completeRun(workerA, second.run.id, second.generation, delivery('second'))
-  const acceptedOne = domain.acceptIssue(operator, one.id, firstDelivery.id, domain.getIssue(one.id).version)
-  const acceptedTwo = domain.acceptIssue(operator, two.id, secondDelivery.id, domain.getIssue(two.id).version)
-  const candidateOne = domain.createIntegration(operator, one.id, firstDelivery.id, acceptedOne.version, idem('candidate-one'))
-  const candidateTwo = domain.createIntegration(operator, two.id, secondDelivery.id, acceptedTwo.version, idem('candidate-two'))
-  domain.reportApplicationOutcome(workerA, candidateOne.id, { status: 'integrating' })
-  domain.reportApplicationOutcome(workerA, candidateTwo.id, { status: 'ready' })
-  domain.close()
-  const reopened = openDomain({ databasePath, recoverInterrupted: true })
-  t.after(() => reopened.close())
-  assert.equal(reopened.getApplication(candidateOne.id).status, 'recovery_required')
-  assert.equal(reopened.getApplication(candidateTwo.id).status, 'ready')
-  assert.throws(() => reopened.applyApplication(operator, candidateTwo.id, 'main', idem('apply-two')),
-    (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict)
-  assert.throws(() => reopened.createIntegration(operator, two.id, secondDelivery.id, acceptedTwo.version, idem('reprepare-two')),
-    (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict)
-  assert.throws(() => reopened.reportApplicationOutcome(workerA, candidateOne.id, { status: 'failed' }),
-    (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict)
-  const three = reopened.createIssue(operator, issueInput(project.id, profile.id, 'Three'), idem('three'))
-  assert.equal(reopened.getDispatchDecision(three.id).reason, 'recovery')
-  assert.equal(reopened.claimNextReadyIssue(workerA), null)
-})
-
-test('only the current accepted in-scope delivery may become an integration candidate', (t) => {
+test('out-of-scope deliveries are rejected and can be reworked', (t) => {
   const { domain } = openTemp(t)
   const { project, profile, issue: seed } = seedBasic(domain)
   domain.cancelIssue(operator, seed.id, seed.version)
@@ -278,9 +214,6 @@ test('only the current accepted in-scope delivery may become an integration cand
   const inside = domain.completeRun(workerA, next.run.id, next.generation, { ...delivery('inside'),
     files: [{ path: 'src/allowed/file.ts', kind: 'added', size: 1, sha256: 'inside', binary: false }] })
   const accepted = domain.acceptIssue(operator, issue.id, inside.id, domain.getIssue(issue.id).version)
-  assert.throws(() => domain.createIntegration(operator, issue.id, outside.id, accepted.version, idem('old-outside')),
-    (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict)
-  const candidate = domain.createIntegration(operator, issue.id, inside.id, accepted.version, idem('current-inside'))
-  domain.reportApplicationOutcome(workerA, candidate.id, { status: 'ready', expectedTarget: 'main' })
-  assert.equal(domain.applyApplication(operator, candidate.id, 'main', idem('apply-current')).status, 'applying')
+  assert.equal(accepted.status, 'accepted')
+  assert.equal(accepted.acceptedDeliveryId, inside.id)
 })

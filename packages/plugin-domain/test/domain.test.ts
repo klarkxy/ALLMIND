@@ -202,8 +202,7 @@ test('file-changing dependency unblocks only after accepted delivery is applied'
   domain.acceptIssue(operator, dep.id, delivered.id, awaiting.version)
   assert.equal(domain.getIssue(blocked.id).status, 'blocked')
   const accepted = domain.getIssue(dep.id)
-  const integration = domain.createIntegration(operator, dep.id, delivered.id, accepted.version, idem({ deliveryId: delivered.id }))
-  domain.reportApplicationOutcome(operator, integration.id, { status: 'applied', resultTarget: 'commit' })
+  domain.markApplied(operator, dep.id, 'deadbeef'.repeat(5), accepted.version)
   assert.equal(domain.getIssue(blocked.id).status, 'queued')
 })
 
@@ -250,15 +249,13 @@ test('run completion stays awaiting_review; rework keeps the old run', (t) => {
   assert.equal(domain.listRuns(issue.id).length, 2)
 })
 
-test('accepted delivery with failed integration can be reworked without losing its history', (t) => {
+test('accepted delivery can be reworked without losing its history', (t) => {
   const { domain } = openTemp(t)
   const { profile, issue } = seedBasic(domain)
   const claim = domain.claimReadyIssue(workerA, { profileId: profile.id })
   assert.ok(claim)
   const delivered = domain.completeRun(workerA, claim.run.id, claim.generation, delivery())
   const accepted = domain.acceptIssue(operator, issue.id, delivered.id, domain.getIssue(issue.id).version)
-  const integration = domain.createIntegration(operator, issue.id, delivered.id, accepted.version, idem({ deliveryId: delivered.id }))
-  domain.reportApplicationOutcome(operator, integration.id, { status: 'failed', diagnostic: 'verification failed' })
 
   const reworked = domain.reworkIssue(operator, issue.id, delivered.id, 'Repair the failing test', accepted.version)
   assert.equal(reworked.status, 'queued')
@@ -266,7 +263,6 @@ test('accepted delivery with failed integration can be reworked without losing i
   assert.equal(domain.getReworkSourceDelivery(issue.id), delivered.id)
   assert.equal(domain.getDelivery(delivered.id).id, delivered.id)
   assert.equal(domain.getRun(claim.run.id).run.status, 'completed')
-  assert.equal(domain.getApplication(integration.id).status, 'failed')
   assert.equal(domain.listComments(issue.id)[0]?.text, 'Repair the failing test')
   assert.throws(
     () => domain.reworkIssue(operator, issue.id, delivered.id, 'stale', accepted.version),
@@ -275,26 +271,6 @@ test('accepted delivery with failed integration can be reworked without losing i
   const next = domain.claimReadyIssue(workerA, { profileId: profile.id })
   assert.equal(next?.issue.id, issue.id)
   assert.equal(next?.run.attempt, 2)
-})
-
-test('accepted delivery cannot be reworked while any integration may still apply', (t) => {
-  for (const status of ['queued', 'integrating', 'ready', 'applying', 'applied', 'recovery_required'] as const) {
-    const { domain } = openTemp(t)
-    const { profile, issue } = seedBasic(domain)
-    const claim = domain.claimReadyIssue(workerA, { profileId: profile.id })
-    assert.ok(claim)
-    const delivered = domain.completeRun(workerA, claim.run.id, claim.generation, delivery())
-    const accepted = domain.acceptIssue(operator, issue.id, delivered.id, domain.getIssue(issue.id).version)
-    const integration = domain.createIntegration(operator, issue.id, delivered.id, accepted.version, idem({ status }))
-    if (status !== 'queued') domain.reportApplicationOutcome(operator, integration.id, { status })
-    assert.throws(
-      () => domain.reworkIssue(operator, issue.id, delivered.id, 'Revise', accepted.version),
-      (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict,
-      status,
-    )
-    assert.equal(domain.getIssue(issue.id).status, 'accepted', status)
-    assert.equal(domain.getIssue(issue.id).acceptedDeliveryId, delivered.id, status)
-  }
 })
 
 test('reworking an accepted fileless delivery reblocks unstarted dependents', (t) => {
@@ -506,50 +482,28 @@ test('questions accept only the exact pending item; events use a monotonic curso
   assert.equal(new Set(sequences).size, sequences.length)
 })
 
-test('application prepare/apply are recorded without touching the workspace', (t) => {
+test('markApplied records the applied marker and overwrites on re-mark', (t) => {
   const { domain } = openTemp(t)
   const { profile, issue } = seedBasic(domain)
   const claim = domain.claimReadyIssue(workerA, { profileId: profile.id })
   assert.ok(claim)
   const delivered = domain.completeRun(workerA, claim.run.id, claim.generation, delivery())
   const awaiting = domain.getIssue(issue.id)
+  assert.equal(awaiting.applied, null)
+  assert.throws(
+    () => domain.markApplied(operator, issue.id, 'abc', awaiting.version),
+    (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict,
+  )
   const accepted = domain.acceptIssue(operator, issue.id, delivered.id, awaiting.version)
-  const integrationKey = { key: 'integrate-1', body: { deliveryId: delivered.id } }
-  const created = domain.createIntegration(operator, issue.id, delivered.id, accepted.version, integrationKey)
-  assert.equal(created.status, 'queued')
-  const replay = domain.createIntegration(operator, issue.id, delivered.id, accepted.version, integrationKey)
-  assert.equal(replay.id, created.id)
-  domain.reportApplicationOutcome(operator, created.id, { status: 'ready', expectedTarget: 'main' })
-  const applying = domain.applyApplication(operator, created.id, 'main', idem({ apply: created.id }))
-  assert.equal(applying.status, 'applying')
-  const applied = domain.reportApplicationOutcome(operator, created.id, {
-    status: 'applied',
-    resultTarget: 'main',
-    evidence: [{ kind: 'verification', label: 'apply', outcome: 'passed', detail: null }],
-  })
-  assert.equal(applied.status, 'applied')
-  assert.equal(domain.getApplicationDetail(created.id).evidence.length, 1)
-})
-
-test('restart marks in-flight application as recovery required and rejects replay', (t) => {
-  const { domain, databasePath } = openTemp(t, false)
-  const { profile, issue } = seedBasic(domain)
-  const claim = domain.claimReadyIssue(workerA, { profileId: profile.id })
-  assert.ok(claim)
-  const delivered = domain.completeRun(workerA, claim.run.id, claim.generation, delivery())
-  const accepted = domain.acceptIssue(operator, issue.id, delivered.id, domain.getIssue(issue.id).version)
-  const integration = domain.createIntegration(operator, issue.id, delivered.id, accepted.version, idem({ delivered: delivered.id }))
-  domain.reportApplicationOutcome(operator, integration.id, { status: 'ready', expectedTarget: 'target' })
-  domain.applyApplication(operator, integration.id, 'target', idem({ application: integration.id }))
-  domain.close()
-  const recovered = openDomain({ databasePath, recoverInterrupted: true })
-  try {
-    assert.equal(recovered.getApplication(integration.id).status, 'recovery_required')
-    assert.throws(
-      () => recovered.applyApplication(operator, integration.id, 'target', idem({ retry: integration.id })),
-      (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict,
-    )
-  } finally {
-    recovered.close()
-  }
+  const first = domain.markApplied(operator, issue.id, 'sha-one', accepted.version)
+  assert.equal(first.applied?.revision, 'sha-one')
+  assert.ok(first.applied?.at)
+  assert.equal(first.version, accepted.version + 1)
+  const second = domain.markApplied(operator, issue.id, 'sha-two', first.version)
+  assert.equal(second.applied?.revision, 'sha-two')
+  assert.equal(second.version, first.version + 1)
+  assert.throws(
+    () => domain.markApplied(operator, issue.id, 'sha-three', first.version),
+    (error: unknown) => error instanceof DomainError && error.code === ErrorCode.versionConflict,
+  )
 })

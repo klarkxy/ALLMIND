@@ -22,7 +22,6 @@ const TOKEN_PERMISSION_GROUPS: { label: string; permissions: string[] }[] = [
     permissions: ['issue.create', 'issue.read', 'issue.comment', 'issue.cancel', 'issue.retry', 'issue.accept', 'issue.rework', 'issue.evaluate'],
   },
   { label: '执行', permissions: ['run.read', 'run.message', 'question.answer'] },
-  { label: '准备候选与写入', permissions: ['application.prepare', 'application.read', 'application.apply'] },
   { label: '事件与交付', permissions: ['events.read', 'delivery.read'] },
 ]
 
@@ -33,7 +32,6 @@ const PERMISSION_LABELS: Record<string, string> = {
   'issue.cancel': '取消任务', 'issue.retry': '重试任务', 'issue.accept': '验收交付',
   'issue.rework': '发回返工', 'issue.evaluate': '评价任务',
   'run.read': '查看执行记录', 'run.message': '发送执行消息', 'question.answer': '回答执行问题',
-  'application.prepare': '准备写入候选', 'application.read': '查看候选', 'application.apply': '确认写入项目',
   'events.read': '查看事件', 'delivery.read': '查看交付与文件',
 }
 

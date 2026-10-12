@@ -97,7 +97,3 @@ export async function resolveBranchCommit(git: Git, branch: string | null): Prom
   return { branch, commit: result.stdout.trim() }
 }
 
-export async function worktreeClean(git: Git): Promise<boolean> {
-  const result = await git.run(['status', '--porcelain=v1', '-uall'])
-  return result.stdout.trim().length === 0
-}

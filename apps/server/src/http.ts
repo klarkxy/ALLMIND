@@ -26,7 +26,6 @@ const routes: Route[] = [
   { method: 'GET', pattern: /^\/api\/v1\/issues\/(?<issueId>[^/]+)\/checkpoints$/, operation: 'issue.checkpoints', permission: 'issue.read' },
   { method: 'POST', pattern: /^\/api\/v1\/issues\/(?<issueId>[^/]+)\/resume$/, operation: 'issue.resume', permission: 'issue.retry' },
   { method: 'POST', pattern: /^\/api\/v1\/runs\/(?<runId>[^/]+)\/checkpoint$/, operation: 'run.checkpoint', permission: 'issue.rework' },
-  { method: 'GET', pattern: /^\/api\/v1\/applications\/(?<applicationId>[^/]+)\/verification$/, operation: 'application.verification', permission: 'application.read' },
   { method: 'GET', pattern: /^\/api\/v1\/projects$/, operation: 'project.list', permission: 'project.read' },
   { method: 'POST', pattern: /^\/api\/v1\/projects$/, operation: 'project.create', permission: 'project.create', created: true },
   { method: 'GET', pattern: /^\/api\/v1\/projects\/(?<projectId>[^/]+)$/, operation: 'project.get', permission: 'project.read' },
@@ -45,13 +44,11 @@ const routes: Route[] = [
   { method: 'POST', pattern: /^\/api\/v1\/issues\/(?<issueId>[^/]+)\/accept$/, operation: 'issue.accept', permission: 'issue.accept' },
   { method: 'POST', pattern: /^\/api\/v1\/issues\/(?<issueId>[^/]+)\/rework$/, operation: 'issue.rework', permission: 'issue.rework' },
   { method: 'PUT', pattern: /^\/api\/v1\/issues\/(?<issueId>[^/]+)\/evaluation$/, operation: 'issue.evaluate', permission: 'issue.evaluate', idempotent: true },
-  { method: 'POST', pattern: /^\/api\/v1\/issues\/(?<issueId>[^/]+)\/integrations$/, operation: 'application.prepare', permission: 'application.prepare', created: true, idempotent: true },
+  { method: 'POST', pattern: /^\/api\/v1\/issues\/(?<issueId>[^/]+)\/applied$/, operation: 'issue.markApplied', permission: 'issue.accept' },
   { method: 'GET', pattern: /^\/api\/v1\/runs\/(?<runId>[^/]+)$/, operation: 'run.get', permission: 'run.read' },
   { method: 'GET', pattern: /^\/api\/v1\/runs\/(?<runId>[^/]+)\/events$/, operation: 'run.events', permission: 'run.read' },
   { method: 'POST', pattern: /^\/api\/v1\/runs\/(?<runId>[^/]+)\/messages$/, operation: 'run.message', permission: 'run.message', created: true },
   { method: 'POST', pattern: /^\/api\/v1\/runs\/(?<runId>[^/]+)\/questions\/(?<questionId>[^/]+)\/answer$/, operation: 'question.answer', permission: 'question.answer' },
-  { method: 'GET', pattern: /^\/api\/v1\/applications\/(?<applicationId>[^/]+)$/, operation: 'application.get', permission: 'application.read' },
-  { method: 'POST', pattern: /^\/api\/v1\/applications\/(?<applicationId>[^/]+)\/apply$/, operation: 'application.apply', permission: 'application.apply', idempotent: true },
   { method: 'GET', pattern: /^\/api\/v1\/events$/, operation: 'events.list', permission: 'events.read' },
 ]
 

@@ -1,4 +1,22 @@
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
+
+/** Lachesis no longer applies deliveries; the main agent marks them applied. */
+export const MIGRATION_V6 = `
+ALTER TABLE issues ADD COLUMN applied_at TEXT;
+ALTER TABLE issues ADD COLUMN applied_revision TEXT;
+ALTER TABLE evaluations ADD COLUMN evaluator_ref TEXT;
+
+UPDATE issues SET
+  applied_at = (SELECT a.updated_at FROM applications a
+    WHERE a.issue_id = issues.id AND a.delivery_id = issues.accepted_delivery_id AND a.status = 'applied'
+    ORDER BY a.updated_at DESC LIMIT 1),
+  applied_revision = (SELECT CASE WHEN p.kind = 'git' THEN a.result_target ELSE NULL END
+    FROM applications a JOIN projects p ON p.id = a.project_id
+    WHERE a.issue_id = issues.id AND a.delivery_id = issues.accepted_delivery_id AND a.status = 'applied'
+    ORDER BY a.updated_at DESC LIMIT 1)
+WHERE status = 'accepted' AND accepted_delivery_id IS NOT NULL AND EXISTS (
+  SELECT 1 FROM applications a WHERE a.issue_id = issues.id AND a.delivery_id = issues.accepted_delivery_id AND a.status = 'applied');
+`
 
 /** Read-only reference paths and issue attachments carried into each run. */
 export const MIGRATION_V5 = `

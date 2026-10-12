@@ -1,12 +1,10 @@
 import type {
-  ApplicationStatus,
-  Evidence,
   FileChange,
   WorkspaceKind,
 } from '@lachesis/contracts'
 import type { StoragePolicy } from './ledger.ts'
 
-export type { ApplicationStatus, Evidence, FileChange, WorkspaceKind }
+export type { FileChange, WorkspaceKind }
 
 export interface WorkspaceOptions {
   /** Absolute directory for worktrees, snapshots, immutable blobs, logs, and backups. */
@@ -108,48 +106,6 @@ export interface FrozenManifest {
   createdAt: string
   /** Best effort actually achieved. Absent on legacy manifests. */
   durability?: 'file-sync' | 'directory-sync'
-}
-
-export interface IntegrateInput {
-  applicationId: string
-  deliveryId: string
-  projectRoot: string
-  targetBranch: string | null
-  verificationCommand: string | readonly string[] | null
-  verificationTimeoutMs?: number
-}
-
-export interface IntegrationOutcome {
-  applicationId: string
-  deliveryId: string
-  status: Extract<ApplicationStatus, 'conflict' | 'ready' | 'failed'>
-  expectedTarget: string | null
-  resultTarget: string | null
-  diagnostic: string | null
-  evidence: Evidence[]
-  conflictPaths: string[]
-  integrationPath: string
-}
-
-export interface ApplyInput {
-  applicationId: string
-  /**
-   * Caller-supplied expected target (HTTP body). Must match the candidate's
-   * recorded target; git also requires HEAD to still be that commit.
-   */
-  expectedTarget: string | null
-  verificationCommand: string | readonly string[] | null
-  verificationTimeoutMs?: number
-}
-
-export interface ApplyOutcome {
-  applicationId: string
-  status: Extract<ApplicationStatus, 'applied' | 'failed' | 'recovery_required'>
-  resultTarget: string | null
-  diagnostic: string | null
-  evidence: Evidence[]
-  rollbackRef: string | null
-  logPath: string
 }
 
 export interface DeliveryFileBytes {

@@ -7,7 +7,6 @@ import type {
   CreateProfileInput,
   CreateProjectInput,
   Id,
-  Issue,
   SchedulerSettings,
   UpdateIssuePlanInput,
   StoragePolicy,
@@ -16,9 +15,10 @@ import type {
 import { resolveProfileConfig, type DomainIssueInput, type DomainService, type IdempotencyRef, type IssueAttachmentBytes } from '@lachesis/plugin-domain'
 import { DEFAULT_HARNESS_ID, getHarness } from '@lachesis/contracts'
 import LachesisDomain from '@lachesis/plugin-domain/plugin'
-import { RangeExitUnconfirmedError, type DshAcpExecutor } from '@lachesis/plugin-runtime-dsh'
+import { type DshAcpExecutor } from '@lachesis/plugin-runtime-dsh'
 import LachesisHarnessDsh from '@lachesis/plugin-runtime-dsh/plugin'
 import { ApplicationError, RunSupervisor } from '@lachesis/plugin-scheduler'
+import { Git } from '@lachesis/plugin-workspace'
 import LachesisScheduler from '@lachesis/plugin-scheduler/plugin'
 import LachesisWorkspace from '@lachesis/plugin-workspace/plugin'
 import type { Actor as AuthActor } from './auth.js'
@@ -105,7 +105,6 @@ export class LachesisApplication implements OperationInvoker {
   private registrationQueue: Promise<unknown> = Promise.resolve()
   private readonly operations = new Set<Promise<unknown>>()
   private stopping = false
-  private operationRangeUnconfirmed = false
   private closing: Promise<void> | null = null
 
   /**
@@ -168,15 +167,11 @@ export class LachesisApplication implements OperationInvoker {
     this.closing ??= (async () => {
       let failure: unknown
       try { await this.supervisor.stop() } catch (error) { failure = error }
-      // Preparation, application and verification may outlive an HTTP client.
-      // Keep both the database and the process lease until accepted work settles.
+      // In-flight operations may outlive an HTTP client. Keep both the database
+      // and the process lease until accepted work settles.
       await Promise.allSettled([...this.operations])
       // Keep the process-lifetime lease if range shutdown failed. Releasing it
       // would let a second service recover the database while an old Job may live.
-      if (this.operationRangeUnconfirmed) {
-        this.services.retain()
-        throw new RangeExitUnconfirmedError('Verification process exit is unconfirmed; the data lease is retained')
-      }
       if (failure) {
         this.services.retain()
         throw failure
@@ -192,24 +187,6 @@ export class LachesisApplication implements OperationInvoker {
     this.operations.add(operation)
     void operation.finally(() => this.operations.delete(operation)).catch(() => {})
     return operation
-  }
-
-  private async serialProject<T>(projectId: string, work: () => Promise<T>): Promise<T> {
-    return this.supervisor.workspace.withTargetLock(this.domain.getProject(projectId).rootPath, work)
-  }
-
-  private targetNeedsRecovery(projectId: string, excludingId: string): boolean {
-    // Evaluate after acquiring the target lock: another candidate may have failed
-    // after this request passed its initial domain transition.
-    let cursor: string | null = null
-    do {
-      const page = this.domain.listIssues({ projectId, limit: 100, ...(cursor ? { cursor } : {}) })
-      for (const issue of page.items) {
-        if (this.domain.listApplications(issue.id).some((item) => item.id !== excludingId && item.status === 'recovery_required')) return true
-      }
-      cursor = page.nextCursor
-    } while (cursor)
-    return false
   }
 
   private async createProject(actor: { kind: 'operator'; id: string }, input: CreateProjectInput) {
@@ -333,14 +310,14 @@ export class LachesisApplication implements OperationInvoker {
       'issue.list': 'issue.read', 'issue.get': 'issue.read', 'issue.create': 'issue.create',
       'issue.comment': 'issue.comment', 'issue.cancel': 'issue.cancel', 'issue.retry': 'issue.retry',
       'issue.accept': 'issue.accept', 'issue.rework': 'issue.rework', 'issue.evaluate': 'issue.evaluate',
+      'issue.markApplied': 'issue.accept',
       'run.get': 'run.read', 'run.events': 'run.read', 'run.message': 'run.message',
-      'question.answer': 'question.answer', 'application.prepare': 'application.prepare',
-      'application.get': 'application.read', 'application.apply': 'application.apply',
+      'question.answer': 'question.answer',
       'events.list': 'events.read',
       'scheduler.get': 'scheduler.read', 'scheduler.update': 'scheduler.write',
       'project.dispatch': 'project.read', 'project.pause': 'project.control', 'project.readiness': 'project.control',
       'issue.plan': 'issue.create', 'issue.checkpoints': 'issue.read', 'issue.resume': 'issue.retry',
-      'run.checkpoint': 'issue.rework', 'application.verification': 'application.read',
+      'run.checkpoint': 'issue.rework',
     }
     const permission = map[operation]
     if (!permission || (!actor.permissions?.includes(permission) && !actor.permissions?.includes('*'))) {
@@ -362,10 +339,6 @@ export class LachesisApplication implements OperationInvoker {
     this.guardIssue(actor, this.domain.getRun(runId).run.issueId)
   }
 
-  private guardApplication(actor: AuthActor, id: Id): void {
-    this.guardProject(actor, this.domain.getApplication(id).projectId)
-  }
-
   readDeliveryFile(actor: AuthActor, deliveryId: Id, path: string) {
     return this.perform(async () => {
       const delivery = this.domain.getDelivery(deliveryId)
@@ -382,26 +355,34 @@ export class LachesisApplication implements OperationInvoker {
     })
   }
 
-  private async withStorageOperation<T>(project: Project, action: () => Promise<T>): Promise<T> {
-    const id = `operation-${crypto.randomUUID()}`
-    const estimate = await this.supervisor.workspace.estimateRunReservation({ kind: project.kind,
-      projectRoot: project.rootPath, targetBranch: project.targetBranch })
-    this.domain.reserveStorageOperation(id, { ...estimate, observation: await this.supervisor.workspace.ledger.observe(),
-      policyDigest: this.domain.storagePolicyDigest() })
-    let confirmed = true
-    try {
-      const result = await action()
-      if (result && typeof result === 'object' && 'status' in result && result.status === 'recovery_required') confirmed = false
-      return result
-    } catch (error) {
-      if (error instanceof RangeExitUnconfirmedError || (error && typeof error === 'object' && 'code' in error && error.code === 'recovery_required')) confirmed = false
-      throw error
-    } finally {
-      if (confirmed) {
-        this.domain.confirmStorageOperationExit(id)
-        this.domain.storageReservationBackend().release(id)
+  /**
+   * Resolve the caller-supplied revision against the project target.
+   * Git projects require a revision: it must resolve to a commit already on the
+   * target branch, so the recorded SHA proves the delivery was committed where
+   * dependents will be prepared from. Files projects take no revision.
+   */
+  private async resolveAppliedRevision(project: Project, revision: unknown): Promise<string | null> {
+    if (project.kind === 'git') {
+      if (typeof revision !== 'string' || revision.trim() === '' || revision.trim().startsWith('-')) {
+        throw new ApplicationError('invalid_input', 400, 'revision is required for git projects')
       }
+      const git = new Git(this.supervisor.workspace.gitBin, project.rootPath)
+      const parsed = await git.run(['rev-parse', '--verify', `${revision.trim()}^{commit}`], { allowFailure: true })
+      if (parsed.code !== 0) {
+        throw new ApplicationError('invalid_revision', 409, `Revision does not resolve to a commit: ${revision}`)
+      }
+      const sha = parsed.stdout.trim()
+      const ref = project.targetBranch ? `refs/heads/${project.targetBranch}` : 'HEAD'
+      const ancestor = await git.run(['merge-base', '--is-ancestor', sha, ref], { allowFailure: true })
+      if (ancestor.code !== 0) {
+        throw new ApplicationError('invalid_revision', 409, `Commit ${sha} is not on the target branch ${ref}`)
+      }
+      return sha
     }
+    if (revision !== undefined && revision !== null && revision !== '') {
+      throw new ApplicationError('invalid_input', 400, 'revision is only accepted for git projects')
+    }
+    return null
   }
 
   reviewDeliveryFile(actor: AuthActor, deliveryId: Id, path: string): Promise<import('@lachesis/plugin-workspace').DeliveryFileReview> {
@@ -534,12 +515,6 @@ export class LachesisApplication implements OperationInvoker {
       }
       case 'profile.history': return this.domain.listProfileHistory(text(input, 'profileId'))
       case 'issue.list': {
-        const withApplicationStatus = (items: Issue[]) => items.map((issue) => ({
-          ...issue,
-          applicationStatus: issue.acceptedDeliveryId
-            ? this.domain.latestDeliveryApplication(issue.id, issue.acceptedDeliveryId)?.status ?? null
-            : null,
-        }))
         const projectId = typeof input.projectId === 'string' ? input.projectId : undefined
         const status = typeof input.status === 'string' ? input.status : undefined
         const cursor = typeof input.cursor === 'string' ? input.cursor : undefined
@@ -549,11 +524,10 @@ export class LachesisApplication implements OperationInvoker {
         if (!projectId && context.actor.projectIds !== null) {
           const groups = context.actor.projectIds.map((id) => this.domain.listIssues({ projectId: id,
             ...(status ? { status: status as any } : {}) }).items)
-          return { items: withApplicationStatus(groups.flat()), nextCursor: null }
+          return { items: groups.flat(), nextCursor: null }
         }
-        const page = this.domain.listIssues({ ...(projectId ? { projectId } : {}), ...(status ? { status: status as any } : {}),
+        return this.domain.listIssues({ ...(projectId ? { projectId } : {}), ...(status ? { status: status as any } : {}),
           ...(cursor ? { cursor } : {}), ...(limit !== undefined ? { limit } : {}) })
-        return { ...page, items: withApplicationStatus(page.items) }
       }
       case 'issue.create': {
         const projectId = text(input, 'projectId')
@@ -613,17 +587,19 @@ export class LachesisApplication implements OperationInvoker {
       case 'issue.rework': {
         const issueId = text(input, 'issueId')
         this.guardIssue(context.actor, issueId)
-        const deliveryId = text(input, 'deliveryId')
-        const latestFailure = this.domain.listApplications(issueId).filter((item) => item.deliveryId === deliveryId &&
-          ['failed', 'conflict'].includes(item.status)).at(-1)
-        const report = latestFailure ? await this.supervisor.workspace.readVerification(latestFailure.id) : null
-        const instructions = [text(input, 'instructions'), latestFailure ?
-          `Integration failure (${latestFailure.id}):\n${report?.summary ?? latestFailure.diagnostic ?? latestFailure.status}` : '',
-          report ? `Verification command: ${JSON.stringify(report.command)}\nExit: ${report.exitCode ?? report.signal ?? 'unknown'}; output truncated: ${report.truncated}` : '',
-        ].filter(Boolean).join('\n\n')
-        const issue = this.domain.reworkIssue(actor, issueId, deliveryId, instructions, number(input, 'expectedIssueVersion'))
+        const issue = this.domain.reworkIssue(actor, issueId, text(input, 'deliveryId'), text(input, 'instructions'), number(input, 'expectedIssueVersion'))
         this.supervisor.wake()
         return issue
+      }
+      case 'issue.markApplied': {
+        const issueId = text(input, 'issueId')
+        this.guardIssue(context.actor, issueId)
+        const issue = this.domain.getIssue(issueId)
+        const project = this.domain.getProject(issue.projectId)
+        const revision = await this.resolveAppliedRevision(project, input.revision)
+        const result = this.domain.markApplied(actor, issueId, revision, number(input, 'expectedIssueVersion'))
+        this.supervisor.wake()
+        return result
       }
       case 'issue.evaluate': {
         const issueId = text(input, 'issueId')
@@ -665,93 +641,6 @@ export class LachesisApplication implements OperationInvoker {
           throw new ApplicationError('invalid_input', 400, 'answers must be an object')
         }
         return this.supervisor.answerQuestion(runId, text(input, 'questionId'), input.answers as Record<string, string>, actor.id)
-      }
-      case 'application.prepare': {
-        const issueId = text(input, 'issueId')
-        this.guardIssue(context.actor, issueId)
-        const issue = this.domain.getIssue(issueId)
-        const receipt = this.domain.getIdempotencyResult<{ id: string }>(actor, issue.projectId,
-          'issue.integrate', this.idem(context, input))
-        if (receipt) {
-          const current = this.domain.getApplication(receipt.id)
-          if (current.status !== 'queued') return current
-        }
-        if (issue.status !== 'accepted') throw new ApplicationError('not_accepted', 409, 'Accept the delivery before preparing an application')
-        return this.withStorageOperation(this.domain.getProject(issue.projectId), async () => {
-        const application = this.domain.createIntegration(actor, issueId, text(input, 'deliveryId'), number(input, 'expectedIssueVersion'), this.idem(context, input))
-        return this.serialProject(application.projectId, async () => {
-          const current = this.domain.getApplication(application.id)
-          if (current.status !== 'queued') return current
-          if (this.targetNeedsRecovery(current.projectId, current.id)) {
-            return this.domain.reportApplicationOutcome(actor, current.id, { status: 'failed', diagnostic: 'Project target requires recovery before further integration' })
-          }
-          const project = this.domain.getProject(current.projectId)
-          this.domain.reportApplicationOutcome(actor, current.id, { status: 'integrating' })
-          try {
-            const outcome = await this.supervisor.workspace.integrate({
-              applicationId: current.id,
-              deliveryId: current.deliveryId,
-              projectRoot: project.rootPath,
-              targetBranch: project.targetBranch,
-              verificationCommand: project.verificationCommand,
-            })
-            return this.domain.reportApplicationOutcome(actor, current.id, outcome)
-          } catch (error) {
-            if (error instanceof Error && 'code' in error && error.code === 'recovery_required') this.operationRangeUnconfirmed = true
-            return this.domain.reportApplicationOutcome(actor, current.id, {
-              status: error instanceof Error && 'code' in error && error.code === 'recovery_required' ? 'recovery_required' : 'failed',
-              diagnostic: error instanceof Error ? error.message : String(error),
-            })
-          }
-        })
-        })
-      }
-      case 'application.get': {
-        const id = text(input, 'applicationId')
-        this.guardApplication(context.actor, id)
-        return this.domain.getApplicationDetail(id)
-      }
-      case 'application.verification': {
-        const id = text(input, 'applicationId')
-        this.guardApplication(context.actor, id)
-        return this.supervisor.workspace.readVerification(id)
-      }
-      case 'application.apply': {
-        const id = text(input, 'applicationId')
-        this.guardApplication(context.actor, id)
-        const expectedTarget = input.expectedTarget === null ? null : text(input, 'expectedTarget')
-        const before = this.domain.getApplication(id)
-        const receipt = this.domain.getIdempotencyResult<{ id: string }>(actor, before.projectId,
-          'application.apply', this.idem(context, input))
-        if (receipt && before.status !== 'applying') return before
-        if (before.status === 'applied') {
-          this.domain.applyApplication(actor, id, expectedTarget, this.idem(context, input))
-          return this.domain.getApplication(id)
-        }
-        return this.withStorageOperation(this.domain.getProject(before.projectId), async () => {
-        const application = this.domain.applyApplication(actor, id, expectedTarget, this.idem(context, input))
-        return this.serialProject(application.projectId, async () => {
-          const current = this.domain.getApplication(id)
-          if (current.status !== 'applying') return current
-          if (this.targetNeedsRecovery(current.projectId, current.id)) {
-            return this.domain.reportApplicationOutcome(actor, current.id, { status: 'failed', diagnostic: 'Project target requires recovery before further application' })
-          }
-          const project = this.domain.getProject(current.projectId)
-          try {
-            const outcome = await this.supervisor.workspace.apply({
-              applicationId: current.id,
-              expectedTarget,
-              verificationCommand: project.verificationCommand,
-            })
-            return this.domain.reportApplicationOutcome(actor, current.id, outcome)
-          } catch (error) {
-            if (error instanceof Error && 'code' in error && error.code === 'recovery_required') this.operationRangeUnconfirmed = true
-            return this.domain.reportApplicationOutcome(actor, current.id, {
-              status: 'recovery_required', diagnostic: error instanceof Error ? error.message : String(error),
-            })
-          }
-        })
-        })
       }
       case 'events.list': {
         const projectId = typeof input.projectId === 'string' ? input.projectId : undefined

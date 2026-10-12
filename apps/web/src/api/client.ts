@@ -118,8 +118,6 @@ function asString(value: unknown): string | null {
 // ---- 各端点（全部对应 docs/api-contract.md 的 /api/v1 路径） ----
 
 import type {
-  Application,
-  ApplicationDetail,
   CreateIssueInput,
   CreateProfileInput,
   CreateProjectInput,
@@ -127,7 +125,6 @@ import type {
   Delivery,
   DeliveryReport,
   Evaluation,
-  Evidence,
   HealthInfo,
   Id,
   Issue,
@@ -149,7 +146,6 @@ import type {
   ProjectDispatchState,
   RunCheckpoint,
   UpdateIssuePlanInput,
-  VerificationReport,
 } from './types'
 
 export const healthApi = {
@@ -381,7 +377,6 @@ export const issuesApi = {
       runs: Array.isArray(rec['runs']) ? (rec['runs'] as Run[]) : [],
       deliveries: Array.isArray(rec['deliveries']) ? (rec['deliveries'] as Delivery[]) : [],
       evaluation: (rec['evaluation'] as Evaluation | null | undefined) ?? null,
-      applications: Array.isArray(rec['applications']) ? (rec['applications'] as Application[]) : [],
       questions,
       comments,
     }
@@ -431,11 +426,14 @@ export const issuesApi = {
       idempotencyKey,
     })
   },
-  integrate(id: Id, deliveryId: Id, expectedIssueVersion: number, idempotencyKey: string): Promise<Application> {
-    return api<Application>(`/issues/${encodeURIComponent(id)}/integrations`, {
+  /**
+   * 标记已应用：主代理已把验收交付写进项目目标。git 项目传目标分支上的提交，
+   * files 项目不传 revision。
+   */
+  markApplied(id: Id, revision: string | null, expectedIssueVersion: number): Promise<Issue> {
+    return api<Issue>(`/issues/${encodeURIComponent(id)}/applied`, {
       method: 'POST',
-      body: { deliveryId, expectedIssueVersion },
-      idempotencyKey,
+      body: revision === null ? { expectedIssueVersion } : { revision, expectedIssueVersion },
     })
   },
 }
@@ -470,26 +468,6 @@ export const runsApi = {
     return api<unknown>(`/runs/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/answer`, {
       method: 'POST',
       body: { answers },
-    })
-  },
-}
-
-export const applicationsApi = {
-  verification(id: Id): Promise<VerificationReport | null> {
-    return api<VerificationReport | null>(`/applications/${encodeURIComponent(id)}/verification`)
-  },
-  async detail(id: Id): Promise<ApplicationDetail> {
-    const raw = await api<unknown>(`/applications/${encodeURIComponent(id)}`)
-    const rec = isRecord(raw) ? raw : {}
-    const application = (isRecord(rec['application']) ? rec['application'] : rec) as unknown as Application
-    const evidence = Array.isArray(rec['evidence']) ? (rec['evidence'] as Evidence[]) : []
-    return { application, evidence }
-  },
-  apply(id: Id, expectedTarget: string | null, idempotencyKey: string): Promise<Application> {
-    return api<Application>(`/applications/${encodeURIComponent(id)}/apply`, {
-      method: 'POST',
-      body: { expectedTarget },
-      idempotencyKey,
     })
   },
 }

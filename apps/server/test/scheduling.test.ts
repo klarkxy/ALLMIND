@@ -56,7 +56,7 @@ async function until(check: () => boolean, explanation: string) {
   }
 }
 
-async function fixture(t: { after(fn: () => Promise<void>): void }, runtime = new ControlledRuntime(), verificationCommand?: string) {
+async function fixture(t: { after(fn: () => Promise<void>): void }, runtime = new ControlledRuntime()) {
   const root = await mkdtemp(join(tmpdir(), 'lachesis-scheduling-'))
   const projectRoot = join(root, 'target')
   await mkdir(projectRoot)
@@ -64,8 +64,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, runtime = ne
   t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }) })
   const invoke = (operation: string, input: Record<string, unknown> = {}) =>
     app.invoke(operation, input, { actor, idempotencyKey: randomUUID() })
-  const project = await invoke('project.create', { name: 'Parallel', rootPath: projectRoot, kind: 'files',
-    ...(verificationCommand ? { verificationCommand } : {}) }) as Project
+  const project = await invoke('project.create', { name: 'Parallel', rootPath: projectRoot, kind: 'files' }) as Project
   const profile = await invoke('profile.create', { name: 'Worker', avatarPresetId: 'default',
     providerRef: 'fixture', modelId: 'fixture', reasoningEffort: null }) as Profile
   const create = (title: string, extra: Record<string, unknown> = {}) => invoke('issue.create', {
@@ -160,92 +159,23 @@ test('new control operations enforce caller scope and reject duplicate physical 
     { actor: token, idempotencyKey: null }), /local operator/)
 })
 
-test('shutdown drains accepted integration before releasing the database lease', async (t) => {
-  const f = await fixture(t)
-  const issue = await f.create('Integrate before shutdown')
-  await until(() => f.runtime.starts.length === 1, 'worker did not start')
-  f.runtime.starts[0]!.release()
-  await until(() => f.app.domain.getIssue(issue.id).status === 'awaiting_review', 'delivery missing')
-  const detail = f.app.domain.getIssueDetail(issue.id)
-  const deliveryId = detail.deliveries[0]!.id
-  const accepted = await f.invoke('issue.accept', { issueId: issue.id, deliveryId, expectedIssueVersion: detail.issue.version }) as Issue
-  const entered = deferred<void>()
-  const finish = deferred<void>()
-  const original = f.app.supervisor.workspace.integrate.bind(f.app.supervisor.workspace)
-  f.app.supervisor.workspace.integrate = async (input) => { entered.resolve(); await finish.promise; return original(input) }
-  const preparing = f.invoke('application.prepare', { issueId: issue.id, deliveryId, expectedIssueVersion: accepted.version })
-  await entered.promise
-  let closed = false
-  const closing = f.app.close().then(() => { closed = true })
-  try {
-    await new Promise((resolve) => setImmediate(resolve))
-    assert.equal(closed, false)
-    await assert.rejects(LachesisApplication.open(f.app.dataRoot, new ControlledRuntime()), /already in use/)
-    await assert.rejects(f.invoke('project.list'), /stopping/)
-  } finally { finish.resolve() }
-  const candidate = await preparing as { status: string }
-  assert.equal(candidate.status, 'ready')
-  await closing
-  const reopened = await LachesisApplication.open(f.app.dataRoot, new ControlledRuntime())
-  await reopened.close()
-})
-
-test('rework receives late failure details as a readable diagnostic excluded from its delivery', async (t) => {
-  const f = await fixture(t, new ControlledRuntime(), 'node verify.mjs')
-  await writeFile(join(f.projectRoot, 'verify.mjs'), `import { existsSync } from 'node:fs';
-if (!existsSync('part-2.txt')) { console.log('passed earlier test\\n'.repeat(900)); console.error('Error: missing second part at verify.mjs:2'); process.exit(1) }
-`)
-  const issue = await f.create('Read failure evidence')
-  await until(() => f.runtime.starts.length === 1, 'first worker missing')
-  f.runtime.starts[0]!.release()
-  await until(() => f.app.domain.getIssue(issue.id).status === 'awaiting_review', 'first delivery missing')
-  const detail = f.app.domain.getIssueDetail(issue.id)
-  const deliveryId = detail.deliveries[0]!.id
-  const accepted = await f.invoke('issue.accept', { issueId: issue.id, deliveryId, expectedIssueVersion: detail.issue.version }) as Issue
-  const candidate = await f.invoke('application.prepare', { issueId: issue.id, deliveryId, expectedIssueVersion: accepted.version }) as { status: string }
-  assert.equal(candidate.status, 'failed')
-  await f.invoke('issue.rework', { issueId: issue.id, deliveryId, expectedIssueVersion: accepted.version, instructions: 'Add the missing part' })
-  await until(() => f.runtime.starts.length === 2, 'rework worker missing')
-  const report = JSON.parse(await readFile(join(f.runtime.starts[1]!.spec.cwd, '.dsh/lachesis-verification.json'), 'utf8'))
-  assert.match(report.output, /missing second part/)
-  assert.match(report.summary, /missing second part/)
-  f.runtime.starts[1]!.release()
-  await until(() => f.app.domain.getIssue(issue.id).status === 'awaiting_review', 'rework delivery missing')
-  const files = f.app.domain.getIssueDetail(issue.id).deliveries.at(-1)!.files
-  assert.ok(files.some((file) => file.path === 'part-2.txt'))
-  assert.equal(files.some((file) => file.path.startsWith('.dsh/')), false)
-})
-
-test('parallel deliveries survive ordered apply and stale candidates must be prepared again', async (t) => {
+test('parallel deliveries both reach review and never touch the project target', async (t) => {
   const f = await fixture(t)
   const left = await f.create('Left independent change')
   const right = await f.create('Right independent change')
   await until(() => f.runtime.starts.length === 2, 'parallel workers missing')
   f.runtime.starts.forEach((run) => run.release())
   await until(() => [left, right].every((issue) => f.app.domain.getIssue(issue.id).status === 'awaiting_review'), 'parallel deliveries missing')
-  const prepare = async (id: string) => {
-    const detail = f.app.domain.getIssueDetail(id)
-    const deliveryId = detail.deliveries[0]!.id
-    const accepted = detail.issue.status === 'accepted' ? detail.issue : await f.invoke('issue.accept', {
-      issueId: id, deliveryId, expectedIssueVersion: detail.issue.version,
+  for (const issue of [left, right]) {
+    const detail = f.app.domain.getIssueDetail(issue.id)
+    const accepted = await f.invoke('issue.accept', {
+      issueId: issue.id, deliveryId: detail.deliveries[0]!.id, expectedIssueVersion: detail.issue.version,
     }) as Issue
-    return await f.invoke('application.prepare', { issueId: id, deliveryId, expectedIssueVersion: accepted.version }) as {
-      id: string; status: string; expectedTarget: string
-    }
+    const marked = await f.invoke('issue.markApplied', {
+      issueId: issue.id, expectedIssueVersion: accepted.version,
+    }) as Issue
+    assert.ok(marked.applied)
   }
-  const a = await prepare(left.id)
-  const b = await prepare(right.id)
-  assert.equal(a.status, 'ready')
-  assert.equal(b.status, 'ready')
-  const first = await f.invoke('application.apply', { applicationId: a.id, expectedTarget: a.expectedTarget }) as { status: string }
-  assert.equal(first.status, 'applied')
-  const stale = await f.invoke('application.apply', { applicationId: b.id, expectedTarget: b.expectedTarget }) as { status: string }
-  assert.equal(stale.status, 'failed')
-  const fresh = await prepare(right.id)
-  assert.notEqual(fresh.id, b.id)
-  assert.equal(fresh.status, 'ready')
-  const applied = await f.invoke('application.apply', { applicationId: fresh.id, expectedTarget: fresh.expectedTarget }) as { status: string }
-  assert.equal(applied.status, 'applied')
-  assert.equal(await readFile(join(f.projectRoot, 'part-1.txt'), 'utf8'), 'work-1')
-  assert.equal(await readFile(join(f.projectRoot, 'part-2.txt'), 'utf8'), 'work-2')
+  await assert.rejects(readFile(join(f.projectRoot, 'part-1.txt')))
+  await assert.rejects(readFile(join(f.projectRoot, 'part-2.txt')))
 })

@@ -5,8 +5,6 @@ export { LachesisDomain, closeDataRoot, type Config as LachesisDomainConfig } fr
 export type {
   Actor,
   ActorKind,
-  ApplicationDetail,
-  ApplicationOutcome,
   BindRunInput,
   Claim,
   ClaimOptions,

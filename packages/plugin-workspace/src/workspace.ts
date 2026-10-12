@@ -1,12 +1,10 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { applyCandidate } from './apply.ts'
 import { readBaselineFile } from './baseline.ts'
 import { WorkspaceError } from './errors.ts'
 import { freezeDelivery, loadManifest, writeCheckpoint } from './freeze.ts'
 import { removeConfirmed, rmRetry } from './fsx.ts'
 import { Git } from './git.ts'
-import { integrate } from './integrate.ts'
 import type { StoragePolicy, StorageReservationBackend, StorageStatus } from './ledger.ts'
 import { StorageLedger } from './ledger.ts'
 import { serviceGitPath } from './objects.ts'
@@ -14,15 +12,10 @@ import { assertAbsolutePath, assertRelativePosix, assertSafeId, safeJoin } from 
 import { loadRun, planRunReservation, prepareRun } from './prepare.ts'
 import { ArtifactStore } from './store.ts'
 import { TargetLock } from './target-lock.ts'
-import type { VerificationReport } from '@lachesis/contracts'
 import type {
-  ApplyInput,
-  ApplyOutcome,
   DeliveryFileBytes,
   FreezeDeliveryInput,
   FrozenManifest,
-  IntegrateInput,
-  IntegrationOutcome,
   PrepareRunInput,
   PreparedWorkspace,
   RunReservationEstimate,
@@ -140,36 +133,12 @@ export class Workspace {
     return serviceGitPath(this.store.root, assertAbsolutePath('projectRoot', projectRoot))
   }
 
-  async integrate(input: IntegrateInput): Promise<IntegrationOutcome> {
-    assertSafeId('applicationId', input.applicationId)
-    assertAbsolutePath('projectRoot', input.projectRoot)
-    return integrate(this.store, this.gitBin, input)
-  }
-
-  async apply(input: ApplyInput): Promise<ApplyOutcome> {
-    assertSafeId('applicationId', input.applicationId)
-    return applyCandidate(this.store, this.gitBin, input)
-  }
-
   targetKey(projectRoot: string): Promise<string> {
     return this.targetLock.targetKey(projectRoot)
   }
 
   withTargetLock<T>(projectRoot: string, work: () => Promise<T>): Promise<T> {
     return this.targetLock.withTargetLock(projectRoot, work)
-  }
-
-  /** The apply report supersedes the candidate report when both exist. */
-  async readVerification(applicationId: string): Promise<VerificationReport | null> {
-    assertSafeId('applicationId', applicationId)
-    for (const path of [join(this.store.applyDir(applicationId), 'verification.json'),
-      join(this.store.integrationDir(applicationId), 'verification.json')]) {
-      try { return JSON.parse(await readFile(path, 'utf8')) as VerificationReport }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      }
-    }
-    return null
   }
 
   async disposeRun(runId: string): Promise<void> {
@@ -189,23 +158,6 @@ export class Workspace {
       await git.run(['worktree', 'prune'], { allowFailure: true })
     }
     await rmRetry(run.workspacePath)
-  }
-
-  /** Integration worktrees stay until the host drops the candidate. */
-  async disposeIntegration(applicationId: string): Promise<void> {
-    const dir = this.store.integrationDir(applicationId)
-    try {
-      const { loadIntegration } = await import('./integrate.ts')
-      const record = await loadIntegration(this.store, applicationId)
-      if (record.kind === 'git' && record.linkedWorktree !== false) {
-        const git = new Git(this.gitBin, record.projectRoot)
-        await git.run(['worktree', 'remove', '--force', record.integrationPath], { allowFailure: true })
-        await git.run(['worktree', 'prune'], { allowFailure: true })
-      }
-    } catch {
-      // still remove the store directory
-    }
-    await rmRetry(dir)
   }
 
   runWorkspacePath(runId: string): string {

@@ -1,5 +1,4 @@
 import type {
-  Application,
   CreateIssueInput,
   Delivery,
   Evaluation,
@@ -88,7 +87,6 @@ export interface IssueDetail {
   runs: Run[]
   deliveries: Delivery[]
   evaluation: Evaluation | null
-  applications: Application[]
   questions: PendingQuestion[]
   comments: IssueComment[]
   checkpoints: RunCheckpoint[]
@@ -102,11 +100,6 @@ export interface RunFacts {
 export interface RunDetail {
   run: Run
   facts: RunFacts
-}
-
-export interface ApplicationDetail {
-  application: Application
-  evidence: Evidence[]
 }
 
 export interface DeliveryInput {
@@ -142,14 +135,6 @@ export interface EvaluateInput {
   score: number
   comment: string
   expectedIssueVersion: number
-}
-
-export interface ApplicationOutcome {
-  status: Application['status']
-  expectedTarget?: string | null
-  resultTarget?: string | null
-  diagnostic?: string | null
-  evidence?: Evidence[]
 }
 
 export interface ListIssuesFilter {

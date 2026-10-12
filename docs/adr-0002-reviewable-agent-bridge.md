@@ -60,6 +60,8 @@ CLI 执行器由 Lachesis 自行维护，不依赖 Agent-Bridge 服务或代码�
 
 Lachesis 只产出冻结交付：Git 项目为相对 base revision 的 patch 与文件集，普通目录为文件集与原文件哈希。验收、集成与应用归主 Agent。移除集成候选（三方合并）、验证命令、显式应用、备份回滚与应用恢复；Lachesis 从不写入目标项目。交付文件审阅界面保留。
 
+主 Agent 应用后在 `accept`（或之后单独的 `mark_applied`）中标记「已应用」：Git 项目须提供已在目标分支上的提交（Lachesis 用 `merge-base --is-ancestor` 校验），因为 Git 工作区由提交物化，未提交的改动不会进入后续工作区；普通目录只需确认。依赖工单在前置工单已验收且「已应用」（或其交付没有文件改动）后才开始。返工已验收的工单会清除「已应用」并重新阻塞依赖。旧数据库中若存在 `applying` 或 `recovery_required` 的应用记录，服务拒绝启动，须先用 f0ae29a 及更早版本处理。
+
 ### 7. 评价
 
 评价由主 Agent 给出，人可覆盖。ADR 0001 的归因规则（评价对象为工单、绑定 Run / 交付 / Profile 修订、每工单一个有效样本）不变，只是评价者可以是 Agent 或操作者。
@@ -79,7 +81,6 @@ Lachesis 只产出冻结交付：Git 项目为相对 base revision 的 patch 与
 
 ## 待定
 
-- 去掉 Lachesis 的应用步骤后，依赖工单如何判定前置已落地（例如由主 Agent 显式标记已应用及目标版本）。
 - cordis 插件架构是否保留。
 - 哪些 CLI 的内置联网工具不经 ACP 权限请求（逐家核实）。
 
