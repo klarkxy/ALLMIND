@@ -22,6 +22,7 @@ import { Git } from '@lachesis/plugin-workspace'
 import LachesisScheduler from '@lachesis/plugin-scheduler/plugin'
 import LachesisWorkspace from '@lachesis/plugin-workspace/plugin'
 import type { Actor as AuthActor } from './auth.js'
+import { readIssueContext, searchIssueSummaries } from './context-read.js'
 
 export { ApplicationError }
 
@@ -88,6 +89,7 @@ function attachmentName(value: unknown): string {
   }
   if (typeof value !== 'string') return fail('must be a string')
   const name = value.replaceAll('\\', '/')
+  if (name.split('/')[0]?.toLowerCase() === '.context') fail('uses the reserved .context directory')
   if (name.length === 0) fail('must not be empty')
   if (name.length > 200) fail('must be at most 200 characters')
   if (name.startsWith('/') || /^[A-Za-z]:/.test(name)) fail('must be a relative path')
@@ -308,6 +310,7 @@ export class LachesisApplication implements OperationInvoker {
       'profile.list': 'profile.read', 'profile.get': 'profile.read', 'profile.history': 'profile.read',
       'profile.create': 'profile.create', 'profile.update': 'profile.update',
       'issue.list': 'issue.read', 'issue.get': 'issue.read', 'issue.create': 'issue.create',
+      'issue.search': 'issue.read', 'issue.context': 'issue.read',
       'issue.comment': 'issue.comment', 'issue.cancel': 'issue.cancel', 'issue.retry': 'issue.retry',
       'issue.accept': 'issue.accept', 'issue.rework': 'issue.rework', 'issue.evaluate': 'issue.evaluate',
       'issue.markApplied': 'issue.accept',
@@ -525,6 +528,16 @@ export class LachesisApplication implements OperationInvoker {
         }
         return this.domain.listIssues({ ...(projectId ? { projectId } : {}), ...(status ? { status: status as any } : {}),
           ...(cursor ? { cursor } : {}), ...(limit !== undefined ? { limit } : {}) })
+      }
+      case 'issue.search': {
+        const projectId = text(input, 'projectId')
+        this.guardProject(context.actor, projectId)
+        return searchIssueSummaries(this.domain, projectId, input)
+      }
+      case 'issue.context': {
+        const issueId = text(input, 'issueId')
+        this.guardIssue(context.actor, issueId)
+        return readIssueContext(this.domain, issueId, input)
       }
       case 'issue.create': {
         const projectId = text(input, 'projectId')

@@ -39,6 +39,7 @@
       config:
         dataRoot: .lachesis
         tickIntervalMs: 1000
+        autoStart: false
 
     # The HTTP service: browser API, session pairing and the SPA fallback. The
     # launcher replaces `staticRoot` and `launchId` per run.

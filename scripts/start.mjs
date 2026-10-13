@@ -70,6 +70,7 @@ const patch = `- insert:\n` +
   `  config:\n` +
   `    dataRoot: ${quote(dataRoot)}\n` +
   `    tickIntervalMs: 1000\n` +
+  `    autoStart: false\n` +
   `- id: lachesis-server\n` +
   `  name: '@lachesis/server'\n` +
   `  config:\n` +

@@ -158,6 +158,8 @@ non-browser actors.
 | `list_projects` | — | `{ items: { id, name, kind, rootPath, targetBranch }[] }` |
 | `list_profiles` | — | `{ items: { id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision }[] }` |
 | `dispatch` | `{ requestId, project, title, description, acceptanceCriteria? [], profileId?, profileMode?, dependsOn?, ownedPaths?, references? [], attachments? [], attendance? 'manual' }` | `{ issueId, status, version }`; `project` is a project id or an absolute path inside a registered project root; `profileMode` defaults to `'require'` with `profileId` else `'auto'`; `requestId` is the idempotency key; `references` are absolute paths the worker may read (max 20); `attachments` are `{ name, content? \| sourcePath? }` entries copied under `.lachesis-refs/` in the run workspace (max 50; issue responses carry metadata only, never bytes) |
+| `search_issues` | `{ projectId, query?, cursor?, limit? }` | Same-project summary search (literal substring in title, description, owned/delivered paths or delivery summary); max 50 results, `nextCursor` for continuation. Requires `issue.read`. |
+| `get_issue` | `{ issueId, deliveryId?, section?: 'overview' \| 'history', offset?, limit?, expectedSha256? }` | Bounded JSON text window (`text`, `offset`, `nextOffset`, `totalChars`, `sha256`, `capturedAt`, `issueVersion`, `deliveryId`); max 20,000 characters. Requires `issue.read`; follow `nextOffset` with `expectedSha256`, or restart at zero after `context_changed` (409). History includes delivered comments, all run messages and answered questions. |
 | `wait` | `{ issueId, timeoutSec? 30 (0–600) }` | `AgentStatus`; returns as soon as the issue finishes or needs input, else polls; `timedOut` means still running |
 | `check` | `{ issueId }` | `AgentStatus`, non-blocking |
 | `get_result` | `{ issueId, deliveryId?, path? }` | `{ deliveryId, runId, profileId, summary, finalResponse, files, evidence, baseRef, createdAt }` of the latest delivery, or a file review with `path`; `no_delivery` when none |
@@ -195,3 +197,35 @@ default `<repoRoot>/.lachesis`). `dispatch` without `--request-id` generates
 one and prints it. Exit codes: `0` success (result JSON on stdout), `1` API
 error (`{ "error": ... }` on stderr), `2` usage error, `3` service unreachable
 or missing token.
+
+## Worker handoff and historical references
+
+Both REST `CreateIssueInput` and agent `dispatch` accept `relatedIssues` (max 20)
+as `{ issueId, deliveryId? }[]`. The issue and any selected delivery must belong
+to the same project. An omitted delivery ID resolves once, in the creation
+transaction, to the accepted delivery or latest delivery; no available delivery
+is stored as null. Explicit null always records an issue-only reference. The
+resulting `Issue.relatedIssues` IDs never follow later rework. These references
+are independent of `dependsOn`, do not block scheduling, and never apply files.
+
+Each Run receives `.lachesis-refs/.context/handoff.json`, ordered full history,
+the preceding frozen result when reworking, and its linked source snapshots.
+The generated `.context` attachment name is reserved. These files are excluded
+from deliveries and checkpoints. `Run.inputBinding.handoff` records the snapshot
+digest, capture time, delivery IDs, checkpoint ID when resuming, and own-history IDs; editable worker copies
+do not redefine the stored source records. History is source material, not a
+semantic reconciliation of conflicting instructions. Prior permission answers
+do not carry authority into the new Run.
+
+The HTTP composition binds live lookup before starting scheduler admission.
+The generated `read.mjs` helper supports `search`, `issue`, `history`, `result`,
+and `transcript`; it uses the existing agent HTTP tools with an in-memory token
+limited to this project and `issue.read`, `delivery.read`, `run.read`. Tokens
+are revoked on completion, failure, cancellation and service shutdown, and do
+not survive restart. Credential files are removed during cleanup. Scheduler-only
+embedders without a read-access provider receive local context and an explicit
+live-lookup-unavailable notice. No cache-expiry timer creates replacement tickets.
+
+These capabilities constrain the supported API/helper. The existing local
+operator and trusted-host model is not hostile-process confinement: a process
+with unrestricted access to the same host can access local operator interfaces.

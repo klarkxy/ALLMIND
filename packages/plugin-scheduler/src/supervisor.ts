@@ -8,10 +8,12 @@ import { REFERENCES_DIR, Workspace, prepareNativeSandboxDirectory } from '@lache
 import { ApplicationError } from './errors.ts'
 import { decidePermission, pathWithin } from './permission-policy.ts'
 import { visibleAssistantReply } from './response.ts'
+import { materializeWorkerContext, type WorkerReadAccess, type WorkerReadAccessFactory } from './worker-context.ts'
 
 const worker = { kind: 'worker' as const, id: 'lachesis-supervisor' }
 
 const DEFAULT_PERMISSION_TIMEOUT_MS = 10 * 60_000
+const workerSecrets = new Set<string>()
 
 interface PendingPermissionQuestion {
   requestId: string
@@ -61,6 +63,7 @@ function redact(value: string): string {
       text = text.replaceAll(secret, '[redacted]')
     }
   }
+  for (const secret of workerSecrets) text = text.replaceAll(secret, '[redacted]')
   return text
 }
 
@@ -96,6 +99,12 @@ export class RunSupervisor {
   private timer: NodeJS.Timeout | null = null
   private ticking = false
   private stopping = false
+  private workerReadAccessFactory: WorkerReadAccessFactory | undefined
+  private readonly workerReadAccesses = new Map<string, WorkerReadAccess>()
+
+  setWorkerReadAccess(factory: WorkerReadAccessFactory): void {
+    this.workerReadAccessFactory = factory
+  }
   /** How long an escalated permission question may stay pending; read once. */
   private readonly permissionTimeoutMs: number
 
@@ -148,6 +157,7 @@ export class RunSupervisor {
 
   async stop(): Promise<void> {
     this.stopping = true
+    for (const access of this.workerReadAccesses.values()) access.revoke()
     if (this.timer) clearInterval(this.timer)
     // No permission timer may outlive the service or fire after it stopped.
     for (const active of this.active.values()) {
@@ -279,6 +289,7 @@ export class RunSupervisor {
           const active = this.active.get(runId)
           if (!active) throw new ApplicationError('run_starting', 409, 'The Run is starting; retry cancellation shortly')
           this.cancelling.add(runId)
+          this.workerReadAccesses.get(runId)?.revoke()
           markedRunId = runId
           // ACP cancellation is cooperative. A timed-out notification must not
           // skip the managed-range close and leave the Issue falsely running.
@@ -461,6 +472,8 @@ export class RunSupervisor {
     const { run, issue, generation } = claim
     let handle: RunHandle | null = null
     let live: ActiveRun | null = null
+    let access: WorkerReadAccess | undefined
+    let credentialPath: string | undefined
     try {
       const project = this.domain.getProject(issue.projectId)
       const reworkDeliveryId = this.domain.getReworkSourceDelivery(issue.id)
@@ -478,6 +491,13 @@ export class RunSupervisor {
         baseRef: prepared.baseRef,
       })
       await this.materializeAttachments(issue.id, prepared.workspacePath)
+      access = this.workerReadAccessFactory?.(issue, run)
+      if (access) {
+        workerSecrets.add(access.token)
+        this.workerReadAccesses.set(run.id, access)
+      }
+      const handoff = await materializeWorkerContext(this.domain, issue, prepared.workspacePath, reworkDeliveryId, access)
+      credentialPath = join(prepared.workspacePath, REFERENCES_DIR, '.context', 'access.json')
       const home = await this.prepareDshHome(run.id, prepared.homePath, run.executionSnapshot?.harnessId ?? DEFAULT_HARNESS_ID)
       await prepareNativeSandboxDirectory(join(prepared.executionPath!, 'box'), home, prepared.tmpPath!)
       // The workspace stays the grant root under native-tools too; writes are
@@ -498,6 +518,7 @@ export class RunSupervisor {
         executionSnapshotDigest: this.domain.executionSnapshotDigest(run.id), baseRef: prepared.baseRef,
         materializedDigest: await this.workspace.inputDigest(run.id), harnessConfigDigest,
         captureGuarantee: project.kind === 'git' ? 'fixed-commit' : 'captured-bytes', boundAt: new Date().toISOString(),
+        handoff: handoff.binding,
       })
       if (this.runtime.checkReadiness) {
         const readiness = await this.runtime.checkReadiness({ cwd: prepared.workspacePath, dshHome: home, sandbox,
@@ -542,6 +563,7 @@ export class RunSupervisor {
       const initialComments = this.domain.listComments(issue.id).filter((comment) => !comment.delivered)
       const initialPrompt = [
         promptFor(issue),
+        handoff.prompt,
         ...initialComments.map((comment) => `Operator follow-up:\n${comment.text}`),
       ].join('\n\n')
       const first = await handle.send(initialPrompt)
@@ -552,6 +574,7 @@ export class RunSupervisor {
       await handle.close()
       const outcome = await handle.done
       await observed
+      access?.revoke()
       this.domain.recordRunEvent(worker, run.id, generation, 'run.process_exit', { rangeExited: outcome.rangeExited })
       if (!outcome.rangeExited) throw new Error('Worker process range did not exit')
       if (outcome.state === 'failed' || outcome.error || (outcome.exitCode !== null && outcome.exitCode !== 0
@@ -584,6 +607,7 @@ export class RunSupervisor {
       })
       await this.workspace.withTargetLock(project.rootPath, () => this.workspace.disposeRun(run.id)).catch(() => {})
     } catch (error) {
+      access?.revoke()
       let rangeExited = !(error instanceof RangeExitUnconfirmedError)
       if (!handle && error && typeof error === 'object' && 'code' in error && error.code === 'disk_capacity') {
         this.domain.recordRunEvent(worker, run.id, generation, 'run.process_exit', { rangeExited: true, workerStarted: false })
@@ -617,7 +641,11 @@ export class RunSupervisor {
         if (!(failure instanceof DomainError && failure.code === ErrorCode.lateResult)) throw failure
       }
     } finally {
+      access?.revoke()
+      this.workerReadAccesses.delete(run.id)
       if (handle) await handle.close().catch(() => {})
+      if (credentialPath) await rm(credentialPath, { force: true }).catch(() => {})
+      if (access) workerSecrets.delete(access.token)
       if (live) for (const question of live.questions.values()) clearTimeout(question.timer)
       this.active.delete(run.id)
     }

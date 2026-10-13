@@ -16,6 +16,7 @@ test('V5 migration keeps existing issues with empty references and attachments',
   // Downgrade to the V4 shape; V5 only adds references_json + issue_attachments.
   const v4 = new DatabaseSync(databasePath)
   v4.exec('ALTER TABLE issues DROP COLUMN references_json')
+  v4.exec('ALTER TABLE issues DROP COLUMN related_issues_json')
   v4.exec('ALTER TABLE issues DROP COLUMN applied_at')
   v4.exec('ALTER TABLE issues DROP COLUMN applied_revision')
   v4.exec('ALTER TABLE evaluations DROP COLUMN evaluator_ref')
@@ -30,6 +31,7 @@ test('V5 migration keeps existing issues with empty references and attachments',
   assert.equal(issue.title, 'Legacy')
   assert.deepEqual(issue.references, [])
   assert.deepEqual(issue.attachments, [])
+  assert.deepEqual(issue.relatedIssues, [])
 })
 
 test('issue creation stores references and attachment metadata plus bytes', (t) => {

@@ -34,7 +34,8 @@ import type {
 } from '@lachesis/contracts'
 import { DEFAULT_STORAGE_POLICY, getHarness, CLI_ADAPTER_VERSION, type AttendanceMode } from '@lachesis/contracts'
 import { DomainError, ErrorCode } from './errors.ts'
-import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
+import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, MIGRATION_V8, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
+import { resolveIssueReferences } from './issue-references.ts'
 import type {
   Actor,
   BindRunInput,
@@ -494,6 +495,7 @@ export class DomainService {
     return this.withIdempotency(actor, input.projectId, 'issue.create', idempotency, () => {
       const project = this.getProject(input.projectId)
       const dependsOn = [...new Set(input.dependsOn ?? [])]
+      const relatedIssues = resolveIssueReferences(this, project.id, input.relatedIssues)
       const ownedPaths = normalizeScope(input.ownedPaths)
       const readOnlyPaths = normalizeScope(input.readOnlyPaths)
       if (input.dispatch.mode === 'require') {
@@ -521,6 +523,7 @@ export class DomainService {
         acceptanceCriteria: [...input.acceptanceCriteria],
         dispatch: { mode: input.dispatch.mode, profileId: input.dispatch.profileId ?? null },
         dependsOn,
+        relatedIssues,
         ownedPaths,
         readOnlyPaths,
         accessMode: input.accessMode ?? 'workspace-write',
@@ -543,8 +546,8 @@ export class DomainService {
             id, project_id, title, description, acceptance_criteria, dispatch_mode, dispatch_profile_id,
             requester_ref, client_request_id, status, version, generation, current_run_id, accepted_delivery_id,
             created_at, updated_at, owned_paths, read_only_paths, access_mode, attendance, isolation_requirement,
-            references_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            references_json, related_issues_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           issue.id,
           issue.projectId,
@@ -564,6 +567,7 @@ export class DomainService {
           issue.attendance!,
           issue.isolationRequirement!,
           JSON.stringify(issue.references),
+          JSON.stringify(relatedIssues),
         )
       } catch (error) {
         if (isUniqueViolation(error) && issue.clientRequestId) {
@@ -647,6 +651,14 @@ export class DomainService {
     if (filter.status) {
       sql += ' AND status = ?'
       params.push(filter.status)
+    }
+    if (filter.query) {
+      // Literal substring search: user text is never interpreted as LIKE wildcards.
+      sql += ` AND (instr(lower(title), lower(?)) > 0 OR instr(lower(description), lower(?)) > 0
+        OR instr(lower(owned_paths), lower(?)) > 0 OR id = ?
+        OR EXISTS (SELECT 1 FROM deliveries d WHERE d.issue_id = issues.id
+          AND (instr(lower(d.summary), lower(?)) > 0 OR instr(lower(d.files), lower(?)) > 0)))`
+      params.push(filter.query, filter.query, filter.query, filter.query, filter.query, filter.query)
     }
     if (filter.cursor) {
       let cursor: { createdAt: string; id: string }
@@ -1577,6 +1589,12 @@ export class DomainService {
       ORDER BY q.created_at ASC`).all(issueId).map((row) => this.mapQuestion(row))
   }
 
+  listAnsweredQuestions(issueId: Id): PendingQuestion[] {
+    this.getIssue(issueId)
+    return this.db.prepare('SELECT * FROM questions WHERE issue_id = ? AND answered_at IS NOT NULL ORDER BY answered_at ASC, id ASC')
+      .all(issueId).map((row) => this.mapQuestion(row))
+  }
+
   /**
    * Older databases may hold an interrupted apply: any `applications` row in
    * `applying` or `recovery_required` means the project target may be
@@ -1706,6 +1724,10 @@ export class DomainService {
     if (version < 7) this.tx(() => {
       this.db.exec(MIGRATION_V7)
       this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (7, ?)').run(nowIso())
+    })
+    if (version < 8) this.tx(() => {
+      this.db.exec(MIGRATION_V8)
+      this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (8, ?)').run(nowIso())
     })
   }
 
@@ -2053,6 +2075,7 @@ export class DomainService {
         profileId: asTextOrNull(row.dispatch_profile_id),
       },
       dependsOn: this.dependenciesOf(id),
+      relatedIssues: parseJson<NonNullable<Issue['relatedIssues']>>(row.related_issues_json),
       ownedPaths: parseJson<string[]>(row.owned_paths),
       readOnlyPaths: parseJson<string[]>(row.read_only_paths),
       accessMode: asText(row.access_mode) as NonNullable<Issue['accessMode']>,

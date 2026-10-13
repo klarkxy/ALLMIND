@@ -139,6 +139,12 @@ export default class LachesisServer extends Service {
     }
     try {
     const auth = new AuthStore(lease.dataRoot)
+    // Bind capabilities before the HTTP composition admits any queued worker.
+    supervisor.setWorkerReadAccess((issue, run) => ({
+      baseUrl: `http://127.0.0.1:${this.ctx.webServer.port}`,
+      ...auth.createWorkerToken(issue.projectId, run.id),
+    }))
+    closes.push(async () => { auth.revokeWorkerTokens() })
     const tools = new AgentTools(app)
     const mcp: McpHttpHandler = createMcpHttpHandler({
       authenticate: (req): McpActor => {

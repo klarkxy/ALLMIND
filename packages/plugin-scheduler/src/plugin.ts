@@ -9,6 +9,8 @@ export interface Config {
   dataRoot: string
   /** Claim-scan interval in milliseconds. */
   tickIntervalMs?: number
+  /** HTTP composition binds worker reads before starting admission. */
+  autoStart?: boolean
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -32,13 +34,16 @@ export class LachesisScheduler extends Service {
   static Config: z<Config> = z.object({
     dataRoot: z.string().required(),
     tickIntervalMs: z.number().default(1_000),
+    autoStart: z.boolean().default(true),
   })
 
   /** The supervisor this plugin owns and exposes as `lachesis.scheduler`. */
   readonly supervisor: RunSupervisor
+  private readonly autoStart: boolean
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'lachesisScheduler')
+    this.autoStart = config.autoStart !== false
     const domain = ctx.get('lachesis.domain')
     const workspace = ctx.get('lachesis.workspace')
     const harness = ctx.get('lachesis.harness.dsh')
@@ -56,7 +61,7 @@ export class LachesisScheduler extends Service {
   }
 
   [Service.init](): void {
-    this.supervisor.start()
+    if (this.autoStart) this.supervisor.start()
     this.ctx.effect(() => () => this.supervisor.stop(), 'lachesis.scheduler.stop')
   }
 }

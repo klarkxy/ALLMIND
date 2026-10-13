@@ -95,3 +95,25 @@ test('the scheduler stays pending until every injected service is provided', asy
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('HTTP composition can bind worker access before queued-work admission', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lachesis-scheduler-start-order-'))
+  const ctx = new Context()
+  let claims = 0
+  try {
+    ctx.provide('lachesis.domain', { ...domain, claimNextReadyIssue: () => { claims++; return null } } as unknown as DomainService)
+    ctx.provide('lachesis.workspace', new Workspace({ storeRoot: join(root, 'artifacts') }))
+    ctx.provide('lachesis.harness.dsh', { executor: { async start() { throw new Error('unused') }, async closeAll() {} } } as LachesisHarnessDsh)
+    await ctx.plugin(LachesisScheduler, { dataRoot: root, autoStart: false, tickIntervalMs: 10 })
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    assert.equal(claims, 0, 'initializing the scheduler must not claim queued tickets before HTTP binds access')
+    const scheduler = ctx.get('lachesis.scheduler')!
+    scheduler.setWorkerReadAccess(() => ({ baseUrl: 'http://127.0.0.1:47831', token: 'fixture', revoke() {} }))
+    scheduler.start()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    assert.ok(claims > 0)
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})

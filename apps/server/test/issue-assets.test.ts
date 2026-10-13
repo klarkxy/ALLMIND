@@ -181,6 +181,8 @@ test('invalid attachment names and payload shapes are invalid_attachment', async
       [{ name: 'both.txt', content: 'a', sourcePath: source }],
       [{ name: 'neither.txt' }],
       [{ name: 'huge.txt', content: 'x'.repeat(1_048_577) }],
+      [{ name: '.context/access.json', content: 'reserved' }],
+      [{ name: '.CONTEXT/nested/file.txt', content: 'reserved on Windows too' }],
       [{ name: 'inside-data.txt', sourcePath: join(s.app.dataRoot, 'lachesis.sqlite') }],
     ]
     for (const attachments of cases) {
@@ -229,7 +231,7 @@ test('worker writes into .lachesis-refs never enter the delivery, and a rework r
     const issue = await s.createIssue({ attachments: [{ name: 'notes.md', content: 'keep me' }] })
     await s.waitFor(() => s.app.domain.getIssue(issue.id).status === 'awaiting_review', 'review')
     const first = s.app.domain.getIssueDetail(issue.id)
-    assert.deepEqual(worker.refsAtSend[0], ['notes.md'])
+    assert.deepEqual(worker.refsAtSend[0], ['.context', 'notes.md'])
     assert.ok(first.deliveries[0]!.files.every((file) => !file.path.startsWith('.lachesis-refs')),
       'no .lachesis-refs path may appear in the delivery manifest')
     // A rework run re-materializes the same attachments from stored bytes.
@@ -238,13 +240,13 @@ test('worker writes into .lachesis-refs never enter the delivery, and a rework r
     assert.equal(reworked.status, 'queued')
     await s.waitFor(() => s.app.domain.getIssueDetail(issue.id).runs.length >= 2
       && s.app.domain.getIssue(issue.id).status === 'awaiting_review', 'rework review')
-    assert.deepEqual(worker.refsAtSend[1], ['notes.md'], 'rework run sees the attachment again')
+    assert.deepEqual(worker.refsAtSend[1], ['.context', 'notes.md'], 'rework run sees a fresh handoff and the attachment again')
     const second = s.app.domain.getIssueDetail(issue.id)
     assert.ok(second.deliveries[1]!.files.every((file) => !file.path.startsWith('.lachesis-refs')))
   } finally { await s.close() }
 })
 
-test('a project that already contains .lachesis-refs still runs; the reserved dir shows only attachments', { timeout: 40_000 }, async () => {
+test('a project that already contains .lachesis-refs still runs; the reserved dir shows attachments and generated context', { timeout: 40_000 }, async () => {
   const worker = new RefsWorker()
   const s = await setup(worker, async (target) => {
     await mkdir(join(target, '.lachesis-refs'), { recursive: true })
@@ -256,13 +258,13 @@ test('a project that already contains .lachesis-refs still runs; the reserved di
     // own .lachesis-refs content never enters the prepared workspace.
     const withAttachments = await s.createIssue({ attachments: [{ name: 'notes.md', content: 'x' }] })
     await s.waitFor(() => s.app.domain.getIssue(withAttachments.id).status === 'awaiting_review', 'review')
-    assert.deepEqual(worker.refsAtSend[0], ['notes.md'])
+    assert.deepEqual(worker.refsAtSend[0], ['.context', 'notes.md'])
     const first = s.app.domain.getIssueDetail(withAttachments.id)
     assert.ok(first.deliveries[0]!.files.every((file) => !file.path.startsWith('.lachesis-refs')))
     // Without attachments the run is unaffected entirely.
     const plain = await s.createIssue({})
     await s.waitFor(() => s.app.domain.getIssue(plain.id).status === 'awaiting_review', 'plain review')
-    assert.deepEqual(worker.refsAtSend[1], [])
+    assert.deepEqual(worker.refsAtSend[1], ['.context'])
   } finally { await s.close() }
 })
 

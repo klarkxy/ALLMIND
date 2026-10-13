@@ -4,6 +4,7 @@ import { useQuery } from '@/api/hooks'
 import { getRequesterRef } from '@/api/session'
 import type { Issue, Profile, Project } from '@/api/types'
 import { Dialog } from '@/components/Dialog'
+import { IssueReferencePicker } from '@/components/IssueReferences'
 import { PlanFields, lines } from '@/components/PlanFields'
 import { useProjectCatalog } from '@/components/ProjectCatalog'
 import { ErrorBox, Field } from '@/components/ui'
@@ -36,6 +37,7 @@ export function CreateIssueDialog({
   const [mode, setMode] = useState<'require' | 'auto'>('auto')
   const [profileId, setProfileId] = useState('')
   const [dependsOn, setDependsOn] = useState('')
+  const [referenceIds, setReferenceIds] = useState<string[]>([])
   const [ownedPaths, setOwnedPaths] = useState('')
   const [readOnlyPaths, setReadOnlyPaths] = useState('')
   const [accessMode, setAccessMode] = useState<'read-only' | 'workspace-write'>('workspace-write')
@@ -54,6 +56,7 @@ export function CreateIssueDialog({
       setMode('auto')
       setProfileId('')
       setDependsOn('')
+      setReferenceIds([])
       setOwnedPaths('')
       setReadOnlyPaths('')
       setAccessMode('workspace-write')
@@ -63,6 +66,10 @@ export function CreateIssueDialog({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultProjectId, projects])
+
+  useEffect(() => {
+    setReferenceIds([])
+  }, [projectId])
 
   const enabledProfiles = profiles.filter((profile) => !profile.disabled)
   const valid = projectId && title.trim() && description.trim() && (mode === 'auto' || profileId)
@@ -81,6 +88,7 @@ export function CreateIssueDialog({
           acceptanceCriteria: criteria.split('\n').map((line) => line.trim()).filter(Boolean),
           dispatch: mode === 'require' ? { mode: 'require', profileId } : { mode: 'auto', profileId: null },
           dependsOn: lines(dependsOn),
+          relatedIssues: referenceIds.map((issueId) => ({ issueId })),
           ownedPaths: lines(ownedPaths),
           readOnlyPaths: lines(readOnlyPaths),
           accessMode,
@@ -117,7 +125,7 @@ export function CreateIssueDialog({
     >
       <form onSubmit={submit} id="create-issue-form" className="-mr-2 max-h-[62vh] overflow-y-auto pr-2">
         <Field label="所属项目" htmlFor="ci-project">
-          <Select value={projectId} onValueChange={setProjectId} required>
+          <Select value={projectId} onValueChange={(value: string) => { setReferenceIds([]); setProjectId(value) }} required>
             <SelectTrigger id="ci-project" className="w-full">
               <SelectValue placeholder="选择项目" />
             </SelectTrigger>
@@ -170,6 +178,13 @@ export function CreateIssueDialog({
             )}
           </Field>
         ) : null}
+        <IssueReferencePicker
+          key={`${open}-${projectId}`}
+          projectId={projectId}
+          selected={referenceIds}
+          onChange={setReferenceIds}
+          disabled={busy}
+        />
         <PlanFields
           prefix="ci"
           dependsOn={dependsOn}

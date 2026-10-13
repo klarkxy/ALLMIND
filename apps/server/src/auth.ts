@@ -111,6 +111,7 @@ export class AuthStore {
   private readonly path: string
   private readonly data: AuthData
   private readonly agentToken: string
+  private readonly runTokens = new Map<string, Token>()
 
   constructor(dataRoot: string) {
     mkdirSync(dataRoot, { recursive: true })
@@ -182,6 +183,7 @@ export class AuthStore {
     // Compare hashes so the agent token length is never observable.
     if (equal(sha(this.agentToken), hash)) return AGENT_ACTOR
     const token = this.data.tokens.find((item) => equal(item.hash, hash))
+      ?? [...this.runTokens.values()].find((item) => equal(item.hash, hash))
     if (!token) throw new AuthError('invalid_token', 401, 'The access token is invalid')
     return { kind: 'token', id: token.id, projectIds: token.projectIds, permissions: token.permissions }
   }
@@ -193,6 +195,17 @@ export class AuthStore {
     this.save()
     return { token, id }
   }
+
+  /** Process-local capabilities: a restart invalidates every worker token. */
+  createWorkerToken(projectId: string, runId: string): { token: string; revoke: () => void } {
+    const token = randomBytes(32).toString('base64url')
+    const id = `worker:${runId}:${randomBytes(8).toString('hex')}`
+    this.runTokens.set(id, { id, hash: sha(token), projectIds: [projectId],
+      permissions: ['issue.read', 'delivery.read', 'run.read'], createdAt: Date.now() })
+    return { token, revoke: () => { this.runTokens.delete(id) } }
+  }
+
+  revokeWorkerTokens(): void { this.runTokens.clear() }
 
   revokeToken(id: string): boolean {
     const before = this.data.tokens.length

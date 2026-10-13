@@ -75,6 +75,8 @@ export class AgentTools {
           ({ id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision })) }
       }
       case 'dispatch': return this.dispatch(input, actor)
+      case 'search_issues': return this.invoke('issue.search', input, actor)
+      case 'get_issue': return this.invoke('issue.context', input, actor)
       case 'wait': return this.wait(actor, input.issueId as string, input.timeoutSec as number)
       case 'check': return this.wait(actor, input.issueId as string, 0)
       case 'get_result': return this.getResult(input, actor)
@@ -130,6 +132,7 @@ export class AgentTools {
       acceptanceCriteria: input.acceptanceCriteria,
       dispatch: { mode, profileId: mode === 'require' ? profileId : null },
       ...(input.dependsOn ? { dependsOn: input.dependsOn } : {}),
+      ...(input.relatedIssues ? { relatedIssues: input.relatedIssues } : {}),
       ...(input.ownedPaths ? { ownedPaths: input.ownedPaths } : {}),
       ...(input.references ? { references: input.references } : {}),
       ...(input.attachments ? { attachments: input.attachments } : {}),

@@ -1,4 +1,9 @@
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
+
+/** Historical references stay separate from execution dependencies. */
+export const MIGRATION_V8 = `
+ALTER TABLE issues ADD COLUMN related_issues_json TEXT NOT NULL DEFAULT '[]';
+`
 
 /**
  * `boundaryMode` is no longer a profile configuration input: DSH always runs

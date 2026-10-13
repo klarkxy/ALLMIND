@@ -31,6 +31,8 @@ export interface RunInputBinding {
   captureGuarantee: 'fixed-commit' | 'captured-bytes'
   /** Digest only; never embeds provider configuration or credentials. */
   harnessConfigDigest?: string | null
+  /** Worker-visible handoff is a copy; these IDs and digest bind its source snapshot. */
+  handoff?: { sha256: string; capturedAt: ISODate; deliveryIds: Id[]; historyIds: Id[]; checkpointId: Id | null }
   boundAt: ISODate
 }
 
@@ -158,6 +160,12 @@ export interface IssueAttachmentInput {
   sourcePath?: string
 }
 
+/** A historical reference, not a scheduling dependency. Null pins an issue without a delivery. */
+export interface IssueReference {
+  issueId: Id
+  deliveryId: Id | null
+}
+
 export interface Issue {
   id: Id
   projectId: Id
@@ -166,6 +174,7 @@ export interface Issue {
   acceptanceCriteria: string[]
   dispatch: Dispatch
   dependsOn: Id[]
+  relatedIssues?: IssueReference[]
   /** Omitted on legacy clients; an empty list means unrestricted scope. */
   ownedPaths?: string[]
   readOnlyPaths?: string[]
@@ -290,6 +299,8 @@ export interface CreateIssueInput {
   acceptanceCriteria: string[]
   dispatch: Dispatch
   dependsOn?: Id[]
+  /** An omitted deliveryId is resolved once to the accepted/latest delivery at creation. */
+  relatedIssues?: Array<{ issueId: Id; deliveryId?: Id | null }>
   ownedPaths?: string[]
   readOnlyPaths?: string[]
   accessMode?: AccessMode

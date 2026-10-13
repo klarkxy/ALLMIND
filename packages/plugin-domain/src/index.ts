@@ -35,3 +35,4 @@ export function openDomain(databasePath: string | OpenDomainOptions): DomainServ
 }
 export { default } from './plugin.ts'
 export { resolveProfileConfig } from './profile-config.ts'
+export { buildIssueContext } from './issue-context.ts'

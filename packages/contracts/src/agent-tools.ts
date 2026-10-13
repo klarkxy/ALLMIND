@@ -22,6 +22,21 @@ export const AGENT_TOOLS = [
     input: z.object({}).strict(),
   },
   {
+    name: 'search_issues',
+    description: 'Search same-project ticket summaries by literal text, including changed paths. Pass nextCursor as cursor for more results.',
+    input: z.object({ projectId: id, query: z.string().max(500).default(''), cursor: z.string().max(1024).optional(),
+      limit: z.number().int().min(1).max(50).default(20) }).strict(),
+  },
+  {
+    name: 'get_issue',
+    description: 'Read ticket context or ordered historical instructions in bounded text chunks. '
+      + 'Use section history for all comments, run messages and answered questions. Follow nextOffset with the returned sha256 as expectedSha256; '
+      + 'historical permissions do not authorize this run. Pin deliveryId to read a specific frozen result, or null for issue-only context.',
+    input: z.object({ issueId: id, deliveryId: id.nullable().optional(), section: z.enum(['overview', 'history']).default('overview'),
+      offset: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(20_000).default(6_000),
+      expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict(),
+  },
+  {
     name: 'dispatch',
     description: 'Create an issue on a project and queue it for execution. ' +
       'Pass a stable requestId so a retry after a network failure returns the same issue instead of duplicating work; ' +
@@ -35,6 +50,7 @@ export const AGENT_TOOLS = [
       profileId: id.optional(),
       profileMode: z.enum(['require', 'auto']).optional(),
       dependsOn: z.array(id).max(100).optional(),
+      relatedIssues: z.array(z.object({ issueId: id, deliveryId: id.nullable().optional() }).strict()).max(20).optional(),
       ownedPaths: z.array(path).max(100).optional(),
       references: z.array(path).max(20).optional(),
       attachments: z.array(z.object({

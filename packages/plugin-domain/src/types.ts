@@ -138,6 +138,7 @@ export interface EvaluateInput {
 }
 
 export interface ListIssuesFilter {
+  query?: string
   projectId?: Id
   status?: Issue['status']
   cursor?: string | null

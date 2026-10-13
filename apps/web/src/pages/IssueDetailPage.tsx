@@ -16,6 +16,7 @@ import { Avatar } from '@/components/Avatar'
 import { DeliveryReview } from '@/components/DeliveryReview'
 import { Dialog } from '@/components/Dialog'
 import { EventLine } from '@/components/EventLine'
+import { IssueReferences } from '@/components/IssueReferences'
 import { MarkdownView } from '@/components/MarkdownView'
 import { PlanFields, lines } from '@/components/PlanFields'
 import { useProjectCatalog } from '@/components/ProjectCatalog'
@@ -161,6 +162,21 @@ export function IssueDetailPage() {
   const tab: TabId = isTab(requestedTab)
     ? requestedTab
     : (stickyTab ?? preferredTab(issue?.status ?? 'queued', data?.questions.length ?? 0))
+  const requestedDelivery = params.get('delivery')
+  const scrolledDelivery = useRef<string | null>(null)
+  useEffect(() => {
+    if (tab !== 'review' || !requestedDelivery) {
+      scrolledDelivery.current = null
+      return
+    }
+    const key = `${issueId}:${requestedDelivery}`
+    if (scrolledDelivery.current === key || !data?.deliveries.some((delivery) => delivery.id === requestedDelivery)) return
+    const target = document.getElementById(`delivery-${requestedDelivery}`)
+    if (target) {
+      target.scrollIntoView({ block: 'start' })
+      scrolledDelivery.current = key
+    }
+  }, [tab, requestedDelivery, issueId, data?.deliveries])
   const projectQuery = params.get('project')
   const backSearch = new URLSearchParams()
   if (projectQuery) backSearch.set('project', projectQuery)
@@ -330,6 +346,7 @@ export function IssueDetailPage() {
               {tab === 'brief' ? (
                 <>
                   <TaskPanel data={data} dispatchProfile={dispatchProfile} taskTitles={related.tasks} />
+                  <IssueReferences issue={issue} tasks={related.tasks} events={stream.events} />
                   <PlanEditor
                     key={issue.id}
                     data={data}
@@ -943,7 +960,7 @@ function DeliveriesPanel({
         const reply = visibleAssistantReply(delivery.finalResponse ?? '')
         const report = summary || reply || '交付已生成。下面是文件和记录下来的证据。'
         return (
-          <article key={delivery.id} className="rounded-xl border border-white/[0.04] bg-card p-4" style={{ marginTop: reverseIndex === 0 ? 0 : 12 }}>
+          <article key={delivery.id} id={`delivery-${delivery.id}`} className="scroll-mt-4 rounded-xl border border-white/[0.04] bg-card p-4" style={{ marginTop: reverseIndex === 0 ? 0 : 12 }}>
             <div className="flex items-baseline justify-between gap-3">
               <strong>{formatDateTime(delivery.createdAt)}</strong>
               <span>{issue.acceptedDeliveryId === delivery.id ? <span className="pill pill-strong">已验收的那一份</span> : null}</span>

@@ -136,6 +136,11 @@ test('failed run preserves a stopped checkpoint, which resumes explicitly withou
   await f.invoke('issue.resume', { issueId: issue.id, checkpointId: checkpoint.id,
     expectedIssueVersion: f.app.domain.getIssue(issue.id).version })
   await until(() => runtime.starts.length === 2, 'checkpoint resume did not start a new run')
+  const handoff = JSON.parse(await readFile(join(runtime.starts[1]!.spec.cwd, '.lachesis-refs/.context/handoff.json'), 'utf8'))
+  assert.equal(handoff.sourceCheckpoint.id, checkpoint.id)
+  assert.equal(handoff.sourceDelivery, null, 'an unfinished checkpoint must not be represented as a frozen delivery')
+  const resumed = f.app.domain.getRun(f.app.domain.getIssue(issue.id).currentRunId!).run
+  assert.equal(resumed.inputBinding?.handoff?.checkpointId, checkpoint.id)
   assert.equal(await readFile(join(runtime.starts[1]!.spec.cwd, 'part-1.txt'), 'utf8'), 'work-1')
   runtime.starts[1]!.release()
   await until(() => f.app.domain.getIssue(issue.id).status === 'awaiting_review', 'resumed run did not produce a delivery')
