@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler, McpServer, type AuthInfo } from '@modelcontextprotocol/server'
-import { AGENT_TOOLS } from '@lachesis/contracts/agent-tools'
+import { AGENT_TOOLS } from '@allmind/contracts/agent-tools'
 import type { Actor } from './auth.js'
 import { errorResponse } from './http.js'
 
@@ -37,7 +37,7 @@ export function createMcpHttpHandler(options: McpAdapterOptions): McpHttpHandler
   const handler = createMcpHandler(({ authInfo }) => {
     const actor = authInfo?.extra?.actor
     if (!isAgentActor(actor)) throw new Error('MCP caller was not authenticated')
-    const server = new McpServer({ name: 'lachesis', version: '0.1.0' })
+    const server = new McpServer({ name: 'allmind', version: '0.1.0' })
     for (const tool of AGENT_TOOLS) {
       server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input }, async (args: unknown) => {
         try {

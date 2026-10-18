@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stripWorkerCredentialEnv } from '../src/worker-env.ts'
+import { SubprocessHost } from '../src/subprocess.ts'
+import { cliEnv } from '../src/cli/command.ts'
+import { preserveModelCredentialEnv, stripWorkerCredentialEnv } from '../src/worker-env.ts'
+import { makeWorkspace } from './helpers.ts'
 
 test('stripWorkerCredentialEnv strips publishing and VCS credentials but keeps model keys', () => {
   const env: NodeJS.ProcessEnv = {
@@ -71,6 +74,85 @@ test('stripWorkerCredentialEnv disables credential prompts and resets the creden
   const pair = values.find(([key]) => out[`GIT_CONFIG_VALUE_${key.slice('GIT_CONFIG_KEY_'.length)}`] === ''
     && out[key] === 'credential.helper')
   assert.ok(pair, 'credential.helper override must be present')
+})
+
+test('preserveModelCredentialEnv keeps explicit overrides and tombstones', () => {
+  const env: NodeJS.ProcessEnv = {
+    OPENAI_API_KEY: undefined,
+    ANTHROPIC_API_KEY: 'fake-anthropic-override',
+    GITHUB_TOKEN: 'fake-github-explicit',
+  }
+  preserveModelCredentialEnv(env, {
+    openai_api_key: 'fake-openai-ambient',
+    ANTHROPIC_API_KEY: 'fake-anthropic-ambient',
+    OCG_GATEWAY_KEY: 'fake-ocg-marker',
+    KIMI_API_KEY: 'fake-kimi-marker',
+    KIMI_MODEL_API_KEY: 'fake-kimi-model-marker',
+    CODEX_API_KEY: 'fake-codex-marker',
+    GITHUB_TOKEN: 'fake-github-ambient',
+    RANDOM_PASSWORD: 'fake-password-marker',
+  })
+  assert.equal(env.OPENAI_API_KEY, undefined)
+  assert.equal(env.ANTHROPIC_API_KEY, 'fake-anthropic-override')
+  assert.equal(env.OCG_GATEWAY_KEY, 'fake-ocg-marker')
+  assert.equal(env.KIMI_API_KEY, 'fake-kimi-marker')
+  assert.equal(env.KIMI_MODEL_API_KEY, 'fake-kimi-model-marker')
+  assert.equal(env.CODEX_API_KEY, 'fake-codex-marker')
+  assert.equal(env.GITHUB_TOKEN, 'fake-github-explicit')
+  assert.equal(env.RANDOM_PASSWORD, undefined)
+})
+
+test('CLI subprocess receives allowlisted model markers and drops denied ones', async () => {
+  const ambient = {
+    OPENAI_API_KEY: 'fake-openai-ambient',
+    ANTHROPIC_API_KEY: 'fake-anthropic-ambient',
+    OCG_GATEWAY_KEY: 'fake-ocg-marker',
+    GROK_API_KEY: 'fake-grok-marker',
+    GITHUB_TOKEN: 'fake-github-ambient',
+    NPM_TOKEN: 'fake-npm-marker',
+    AWS_SECRET_ACCESS_KEY: 'fake-aws-marker',
+    HEROKU_API_KEY: 'fake-heroku-marker',
+    RANDOM_PASSWORD: 'fake-password-marker',
+  }
+  const previous = new Map(Object.keys(ambient).map(name => [name, process.env[name]]))
+  const workspace = await makeWorkspace('allmind-model-env-')
+  const host = new SubprocessHost()
+  try {
+    for (const [name, value] of Object.entries(ambient)) process.env[name] = value
+    await host.start()
+    const env = cliEnv({
+      ...workspace, harnessId: 'codex-cli', provider: 'codex', model: '',
+      env: {
+        OPENAI_API_KEY: undefined,
+        ANTHROPIC_API_KEY: 'fake-anthropic-override',
+        DEEPSEEK_API_KEY: 'fake-deepseek-override',
+        GITHUB_TOKEN: 'fake-github-explicit',
+      },
+    }, workspace.cwd)
+    const child = host.spawn({
+      argv: [process.execPath, '-e', `const expected={ANTHROPIC_API_KEY:'fake-anthropic-override',DEEPSEEK_API_KEY:'fake-deepseek-override',OCG_GATEWAY_KEY:'fake-ocg-marker',GROK_API_KEY:'fake-grok-marker'}
+const absent=['OPENAI_API_KEY','GITHUB_TOKEN','NPM_TOKEN','AWS_SECRET_ACCESS_KEY','HEROKU_API_KEY','RANDOM_PASSWORD']
+const report={present:{},absent:{}}
+for (const [name,value] of Object.entries(expected)) report.present[name]=process.env[name]===value
+for (const name of absent) report.absent[name]=process.env[name]===undefined
+process.stdout.write(JSON.stringify(report))`],
+      cwd: workspace.cwd, env, graceMs: 1000,
+      stdio: { stdin: 'ignore', stdout: 'pipe', stderr: { maxBytes: 1000 } },
+    })
+    let output = ''
+    for await (const chunk of child.stdout!) output += chunk
+    await child.waitForExit()
+    const report = JSON.parse(output) as { present: Record<string, boolean>; absent: Record<string, boolean> }
+    for (const [name, matched] of Object.entries(report.present)) assert.equal(matched, true, name)
+    for (const [name, missing] of Object.entries(report.absent)) assert.equal(missing, true, name)
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    await host.dispose()
+    await workspace.cleanup()
+  }
 })
 
 test('stripWorkerCredentialEnv appends after an existing GIT_CONFIG_COUNT set', () => {

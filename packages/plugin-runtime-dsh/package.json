@@ -1,9 +1,9 @@
 {
-  "name": "@lachesis/plugin-runtime-dsh",
+  "name": "@allmind/plugin-runtime-dsh",
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Cordis plugin exposing the Lachesis dsh 0.1.7-alpha.2 ACP execution adapter as the lachesis.harness.dsh service",
+  "description": "Cordis plugin exposing the ALLMIND dsh 0.1.7-alpha.2 ACP execution adapter as the allmind.harness.dsh service",
   "engines": {
     "node": ">=22"
   },
@@ -28,7 +28,7 @@
     "test": "node --test --experimental-strip-types --test-concurrency=1 --test-reporter spec ./test/*.test.ts"
   },
   "dependencies": {
-    "@lachesis/contracts": "workspace:*",
+    "@allmind/contracts": "workspace:*",
     "@agentclientprotocol/sdk": "1.4.0",
     "@deepseek-ai/cordis": "~4.0.4",
     "@deepseek-ai/schemastery": "~3.18.4",

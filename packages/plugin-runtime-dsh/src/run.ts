@@ -424,6 +424,8 @@ export class AcpRun implements RunHandle {
       ...(merged.title ? { title: redactText(merged.title).slice(0, 1000) } : {}),
       ...(merged.locations !== undefined ? { locations: merged.locations } : {}),
       ...(merged.rawInput !== undefined ? { rawInput: merged.rawInput } : {}),
+      ...(merged.argumentsFromContent !== undefined ? { argumentsFromContent: merged.argumentsFromContent } : {}),
+      ...(merged.diffPaths !== undefined ? { diffPaths: merged.diffPaths } : {}),
       options,
     })
     return await new Promise<RequestPermissionResponse>((resolve) => {

@@ -18,8 +18,8 @@ import {
 import { openInheritedControlChannel } from '@deepseek-ai/dsh-subprocess/control'
 
 const ALLOWED_EFFORTS = new Set(['', 'off', 'low', 'medium', 'high', 'max'])
-const escapeName = process.env.LACHESIS_FIXTURE_ESCAPE ?? '.lachesis-escape-probe'
-const hang = process.env.LACHESIS_FIXTURE_HANG
+const escapeName = process.env.ALLMIND_FIXTURE_ESCAPE ?? '.allmind-escape-probe'
+const hang = process.env.ALLMIND_FIXTURE_HANG
 const forever = () => new Promise(() => {})
 if (hang) {
   writeFileSync(join(process.cwd(), 'agent.pid'), String(process.pid), 'utf8')
@@ -100,15 +100,15 @@ function promptText(prompt) {
 
 const sessions = new Map()
 const defaultSelection = {
-  provider: process.env.LACHESIS_FIXTURE_PROVIDER ?? 'fixture-provider',
-  model: process.env.LACHESIS_FIXTURE_MODEL ?? 'fixture-model',
+  provider: process.env.ALLMIND_FIXTURE_PROVIDER ?? 'fixture-provider',
+  model: process.env.ALLMIND_FIXTURE_MODEL ?? 'fixture-model',
   reasoningEffort: '',
 }
 
-const app = agent({ name: 'lachesis-acp-fixture' })
+const app = agent({ name: 'allmind-acp-fixture' })
   .onRequest(methods.agent.initialize, () => hang === 'initialize' ? forever() : ({
     protocolVersion: PROTOCOL_VERSION,
-    agentInfo: { name: 'lachesis-acp-fixture', version: '0.1.7-alpha.2' },
+    agentInfo: { name: 'allmind-acp-fixture', version: '0.1.7-alpha.2' },
     agentCapabilities: {
       mcpCapabilities: { http: true },
       promptCapabilities: { image: false, audio: false, embeddedContext: false },
@@ -135,7 +135,26 @@ const app = agent({ name: 'lachesis-acp-fixture' })
       promptAbort: new AbortController(),
     }
     sessions.set(sessionId, record)
-    return { sessionId, configOptions: configOptions(record.selection) }
+    return {
+      sessionId,
+      configOptions: configOptions(record.selection),
+      modes: {
+        currentModeId: 'default',
+        availableModes: [
+          { id: 'default', name: 'Default' },
+          { id: 'ask', name: 'Ask' },
+        ],
+      },
+    }
+  })
+  .onRequest(methods.agent.session.setMode, ({ params }) => {
+    const record = sessions.get(params.sessionId)
+    if (record === undefined) throw RequestError.invalidParams(undefined, `unknown session: ${params.sessionId}`)
+    if (!['default', 'ask'].includes(params.modeId)) {
+      throw RequestError.invalidParams(undefined, `unknown mode: ${params.modeId}`)
+    }
+    record.mode = params.modeId
+    return {}
   })
   .onRequest(methods.agent.session.list, () => ({ sessions: [] }))
   .onRequest(methods.agent.session.resume, () => {
@@ -224,7 +243,7 @@ const app = agent({ name: 'lachesis-acp-fixture' })
       // the judge. HOME is the private Run home, so the probe path is explicit.
       // The runner's own denial dialect lands on stderr; if the confinement is
       // not real the write succeeds and the test cleans it up.
-      const escapePath = process.env.LACHESIS_FIXTURE_ESCAPE_PATH
+      const escapePath = process.env.ALLMIND_FIXTURE_ESCAPE_PATH
       const target = typeof escapePath === 'string' && isAbsolute(escapePath)
         ? escapePath
         : join(homedir(), escapeName)

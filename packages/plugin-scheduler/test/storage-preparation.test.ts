@@ -3,12 +3,12 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { openDomain } from '@lachesis/plugin-domain'
-import { Workspace } from '@lachesis/plugin-workspace'
+import { openDomain } from '@allmind/plugin-domain'
+import { Workspace } from '@allmind/plugin-workspace'
 import { RunSupervisor } from '../src/supervisor.ts'
 
 test('readiness preparation failure releases its confirmed operation without starting a worker', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-readiness-storage-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-readiness-storage-'))
   const projectRoot = join(root, 'target')
   const dataRoot = join(root, 'data')
   await mkdir(projectRoot)

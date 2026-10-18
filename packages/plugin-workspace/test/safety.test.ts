@@ -7,7 +7,7 @@ import { WorkspaceError } from '../src/index.ts'
 import { commitAll, initGit, makeWorkspace, write } from './helpers.ts'
 
 test('freeze refuses a live worker pid', { timeout: 30_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-live-')
+  const ctx = await makeWorkspace('allmind-live-')
   t.after(ctx.cleanup)
   const git = await initGit(ctx.projectRoot)
   await write(ctx.projectRoot, 'app.js', 'x\n')
@@ -43,7 +43,7 @@ test('freeze refuses a live worker pid', { timeout: 30_000 }, async (t) => {
 })
 
 test('storeRoot inside the project is rejected', { timeout: 20_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-overlap-')
+  const ctx = await makeWorkspace('allmind-overlap-')
   t.after(ctx.cleanup)
   const inner = await (await import('../src/index.ts')).Workspace.create({
     storeRoot: join(ctx.projectRoot, 'store'),
@@ -61,7 +61,7 @@ test('storeRoot inside the project is rejected', { timeout: 20_000 }, async (t) 
 })
 
 test('delivery file reads reject path escape', { timeout: 30_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-esc-')
+  const ctx = await makeWorkspace('allmind-esc-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.js', 'x\n')
   const prepared = await ctx.ws.prepareRun({

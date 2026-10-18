@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
-import type { Issue, Profile, Project } from '@lachesis/contracts'
-import type { DshAcpExecutor, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
+import type { Issue, Profile, Project } from '@allmind/contracts'
+import type { DshAcpExecutor, RunHandle, RunSpec } from '@allmind/plugin-runtime-dsh'
 import { AgentTools, type AgentStatus } from '../src/agent.ts'
 import { AuthStore } from '../src/auth.ts'
-import { LachesisApplication } from '../src/application.ts'
+import { AllmindApplication } from '../src/application.ts'
 import { handleHttpApi } from '../src/http.ts'
 
 const exec = promisify(execFile)
@@ -28,7 +28,7 @@ class ContextWorker implements DshAcpExecutor {
     await this.onStart?.()
     const onSend = this.onSend
     const onCancel = this.onCancel
-    const access = JSON.parse(await readFile(join(spec.cwd, '.lachesis-refs/.context/access.json'), 'utf8'))
+    const access = JSON.parse(await readFile(join(spec.cwd, '.allmind-refs/.context/access.json'), 'utf8'))
     return {
       runId: 'fixture', sessionId: 'fresh-session', state: 'ready', deliveryStatus: 'none',
       events: (async function* () {
@@ -47,11 +47,11 @@ class ContextWorker implements DshAcpExecutor {
 }
 
 async function setup() {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-context-flow-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-context-flow-'))
   const target = join(root, 'target')
   await mkdir(target)
   const runtime = new ContextWorker()
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   const auth = new AuthStore(join(root, 'data'))
   const tools = new AgentTools(app)
   const errors: unknown[] = []
@@ -71,7 +71,7 @@ async function setup() {
     requestId: title, project: project.id, title, description: 'Implement this ticket', profileId: profile.id, ...extra,
   }, operator) as Promise<{ issueId: string }>
   const helper = async (cwd: string, ...args: string[]) => JSON.parse((await exec(process.execPath,
-    ['.lachesis-refs/.context/read.mjs', ...args], { cwd, windowsHide: true })).stdout)
+    ['.allmind-refs/.context/read.mjs', ...args], { cwd, windowsHide: true })).stdout)
   const post = async (token: string, tool: string, input: unknown) => fetch(`${baseUrl}/api/v1/agent/${tool}`, {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   })
@@ -85,7 +85,7 @@ test('fresh workers receive history, read live peers through helper, and cannot 
     let firstIssue = ''
     s.runtime.onSend = async (spec, prompt) => {
       assert.match(prompt, /handoff.json/)
-      const handoff = JSON.parse(await readFile(join(spec.cwd, '.lachesis-refs/.context/handoff.json'), 'utf8'))
+      const handoff = JSON.parse(await readFile(join(spec.cwd, '.allmind-refs/.context/handoff.json'), 'utf8'))
       firstIssue = handoff.issue.id
       const issue = s.app.domain.getIssue(firstIssue)
       const run = s.app.domain.getRun(issue.currentRunId!)
@@ -112,7 +112,7 @@ test('fresh workers receive history, read live peers through helper, and cannot 
     let nextWorkspace = ''
     s.runtime.onSend = async (spec) => {
       nextWorkspace = spec.cwd
-      const refs = JSON.parse(await readFile(join(spec.cwd, '.lachesis-refs/.context/handoff.json'), 'utf8'))
+      const refs = JSON.parse(await readFile(join(spec.cwd, '.allmind-refs/.context/handoff.json'), 'utf8'))
       assert.equal(refs.relatedIssues[0].deliveryId, original.id)
       const found = await s.helper(spec.cwd, 'search', 'source')
       assert.equal(found.items[0].issueId, first.issueId)
@@ -134,15 +134,15 @@ test('fresh workers receive history, read live peers through helper, and cannot 
     const linked = await s.dispatch('reader', { relatedIssues: [{ issueId: first.issueId }] })
     assert.equal((await s.tools.call('wait', { issueId: linked.issueId, timeoutSec: 20 }, operator) as AgentStatus).status, 'awaiting_review')
     assert.equal((await s.post(s.tokens.at(-1)!, 'get_issue', { issueId: linked.issueId })).status, 401)
-    await assert.rejects(readFile(join(nextWorkspace, '.lachesis-refs/.context/access.json')))
+    await assert.rejects(readFile(join(nextWorkspace, '.allmind-refs/.context/access.json')))
     assert.deepEqual(s.app.domain.getIssueDetail(linked.issueId).deliveries[0]!.files.map((file) => file.path), ['follow-up.txt'])
 
     s.runtime.onSend = async (spec) => {
-      const history = await readFile(join(spec.cwd, '.lachesis-refs/.context/history.json'), 'utf8')
+      const history = await readFile(join(spec.cwd, '.allmind-refs/.context/history.json'), 'utf8')
       assert.match(history, /Keep the old format/)
       assert.match(history, /Keep UTF-8 encoding/)
       assert.match(history, /JSON only/)
-      const handoff = JSON.parse(await readFile(join(spec.cwd, '.lachesis-refs/.context/handoff.json'), 'utf8'))
+      const handoff = JSON.parse(await readFile(join(spec.cwd, '.allmind-refs/.context/handoff.json'), 'utf8'))
       assert.equal(handoff.sourceDelivery.deliveryId, original.id)
       assert.equal(await readFile(join(spec.cwd, 'result.txt'), 'utf8'), 'original')
       await writeFile(join(spec.cwd, 'result.txt'), 'revised')

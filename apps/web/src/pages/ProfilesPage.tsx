@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { DEFAULT_HARNESS_ID, getHarness } from '@lachesis/contracts'
+import { DEFAULT_HARNESS_ID, getHarness } from '@allmind/contracts'
 import { Link } from 'react-router-dom'
 import { profilesApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'

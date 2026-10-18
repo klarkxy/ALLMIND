@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import * as z from 'zod'
-import { AGENT_TOOLS } from '@lachesis/contracts/agent-tools'
+import { AGENT_TOOLS } from '@allmind/contracts/agent-tools'
 
 export type AgentTool = (typeof AGENT_TOOLS)[number]
 

@@ -37,12 +37,12 @@ export async function runMcpStdio(baseURL: string, token: string): Promise<void>
       } else {
         process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id,
           error: { code: -32000, message: response.status === 401 || response.status === 403
-            ? 'The Lachesis agent token was rejected' : `Lachesis HTTP ${response.status}` } }) + '\n')
+            ? 'The ALLMIND agent token was rejected' : `ALLMIND HTTP ${response.status}` } }) + '\n')
       }
     } catch {
       if (request.id !== undefined) {
         process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id,
-          error: { code: -32000, message: `Cannot reach the local Lachesis service at ${endpoint}` } }) + '\n')
+          error: { code: -32000, message: `Cannot reach the local ALLMIND service at ${endpoint}` } }) + '\n')
       }
     }
   }

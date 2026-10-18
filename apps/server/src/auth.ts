@@ -76,10 +76,10 @@ const LOCAL_OPERATOR: Actor = {
  */
 export function localOperator(req: IncomingMessage): Actor {
   if (!loopbackHostname(req.headers.host)) {
-    throw new AuthError('invalid_host', 403, 'Lachesis only answers requests addressed to this machine')
+    throw new AuthError('invalid_host', 403, 'ALLMIND only answers requests addressed to this machine')
   }
   if (!loopbackAddress(req.socket?.remoteAddress)) {
-    throw new AuthError('invalid_host', 403, 'Lachesis only accepts connections from this machine')
+    throw new AuthError('invalid_host', 403, 'ALLMIND only accepts connections from this machine')
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     if (req.headers.origin !== `http://${req.headers.host}`) {
@@ -88,7 +88,7 @@ export function localOperator(req: IncomingMessage): Actor {
   } else {
     const site = req.headers['sec-fetch-site']
     if (site === 'cross-site' || site === 'same-site') {
-      throw new AuthError('invalid_origin', 403, 'This request did not come from the Lachesis page on this machine')
+      throw new AuthError('invalid_origin', 403, 'This request did not come from the ALLMIND page on this machine')
     }
   }
   return LOCAL_OPERATOR
@@ -127,7 +127,7 @@ export class AuthStore {
         this.data = { version: 2, tokens: Array.isArray(parsed.tokens) ? parsed.tokens : [] }
         this.save()
       } else {
-        throw new Error('Unsupported Lachesis auth data version')
+        throw new Error('Unsupported ALLMIND auth data version')
       }
     } else {
       this.data = { version: 2, tokens: [] }

@@ -7,7 +7,7 @@ import { WorkspaceError, isInside } from '../src/index.ts'
 import { commitAll, initGit, makeWorkspace, stopped, write } from './helpers.ts'
 
 test('git: two tickets get independent worktrees pinned to the same commit', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-git-par-')
+  const ctx = await makeWorkspace('allmind-git-par-')
   t.after(ctx.cleanup)
   const git = await initGit(ctx.projectRoot)
   await write(ctx.projectRoot, '.gitignore', '*.log\n')
@@ -41,7 +41,7 @@ test('git: two tickets get independent worktrees pinned to the same commit', { t
 })
 
 test('git: rework carries the prior delivery commit into a fresh Run', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-git-rework-')
+  const ctx = await makeWorkspace('allmind-git-rework-')
   t.after(ctx.cleanup)
   const git = await initGit(ctx.projectRoot)
   await write(ctx.projectRoot, 'base.txt', 'base\n')
@@ -61,13 +61,13 @@ test('git: rework carries the prior delivery commit into a fresh Run', { timeout
   assert.equal(third.baseRef, secondDelivery.gitCommit)
   const unchangedRework = await ctx.ws.freezeDelivery({ runId: 'run-third', deliveryId: 'del-third', worker: stopped })
   assert.deepEqual(unchangedRework.files.map((file) => file.path).sort(), ['first.txt', 'second.txt'])
-  // Lachesis never writes the project; the main agent applies the delivery itself.
+  // ALLMIND never writes the project; the main agent applies the delivery itself.
   await assert.rejects(access(join(ctx.projectRoot, 'first.txt')))
   await assert.rejects(access(join(ctx.projectRoot, 'second.txt')))
 })
 
 test('git: rework can undo an inherited edit without retaining it in the delivery commit', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-git-revert-')
+  const ctx = await makeWorkspace('allmind-git-revert-')
   t.after(ctx.cleanup)
   const git = await initGit(ctx.projectRoot)
   await write(ctx.projectRoot, 'app.txt', 'ORIGINAL\n')
@@ -90,12 +90,12 @@ test('git: rework can undo an inherited edit without retaining it in the deliver
   assert.equal(await service.text(['show', `${undone.gitCommit}:keep.txt`]), 'KEEP')
   assert.notEqual((await service.run(['cat-file', '-e', `${undone.gitCommit}:extra.txt`], { allowFailure: true })).code, 0)
   assert.notEqual((await git.run(['cat-file', '-e', `${undone.gitCommit}^{commit}`], { allowFailure: true })).code, 0)
-  // The delivery commit lives only in Lachesis's service dir; the target is untouched.
+  // The delivery commit lives only in ALLMIND's service dir; the target is untouched.
   await assert.rejects(readFile(join(ctx.projectRoot, 'extra.txt')))
 })
 
 test('git: freeze captures untracked, binary, deletes; drops ignored and secrets', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-git-frz-')
+  const ctx = await makeWorkspace('allmind-git-frz-')
   t.after(ctx.cleanup)
   const git = await initGit(ctx.projectRoot)
   await write(ctx.projectRoot, '.gitignore', '*.log\n')
@@ -133,7 +133,7 @@ test('git: freeze captures untracked, binary, deletes; drops ignored and secrets
 })
 
 test('git: repeated delivery ID cannot replace manifest or Git ref', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-git-immutable-')
+  const ctx = await makeWorkspace('allmind-git-immutable-')
   t.after(ctx.cleanup)
   const git = await initGit(ctx.projectRoot)
   await write(ctx.projectRoot, 'app.js', 'base\n')
@@ -142,7 +142,7 @@ test('git: repeated delivery ID cannot replace manifest or Git ref', { timeout: 
   await write(run.workspacePath, 'app.js', 'first\n')
   const service = new Git('git', ctx.ws.serviceGitDir(ctx.projectRoot))
   const operatorRefs = await git.text(['show-ref'])
-  const orphanRef = 'refs/lachesis/deliveries/orphan-delivery'
+  const orphanRef = 'refs/allmind/deliveries/orphan-delivery'
   await service.run(['update-ref', orphanRef, base])
   await assert.rejects(() => ctx.ws.freezeDelivery({ runId: 'run-immutable', deliveryId: 'orphan-delivery', worker: stopped }),
     (error: unknown) => error instanceof WorkspaceError && error.code === 'git_failed')
@@ -151,7 +151,7 @@ test('git: repeated delivery ID cannot replace manifest or Git ref', { timeout: 
   assert.equal(await git.text(['show-ref']), operatorRefs)
 
   const first = await ctx.ws.freezeDelivery({ runId: 'run-immutable', deliveryId: 'del-immutable', worker: stopped })
-  const ref = 'refs/lachesis/deliveries/del-immutable'
+  const ref = 'refs/allmind/deliveries/del-immutable'
   assert.equal(await service.text(['rev-parse', ref]), first.gitCommit)
   assert.equal(await git.text(['show-ref']), operatorRefs)
   await access(run.workspacePath)
@@ -166,7 +166,7 @@ test('git: repeated delivery ID cannot replace manifest or Git ref', { timeout: 
 })
 
 test('git: freeze without a stop proof is refused', { timeout: 30_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-git-stop-')
+  const ctx = await makeWorkspace('allmind-git-stop-')
   t.after(ctx.cleanup)
   const git = await initGit(ctx.projectRoot)
   await write(ctx.projectRoot, 'app.js', 'x\n')

@@ -1,9 +1,9 @@
 {
-  "name": "@lachesis/plugin-workspace",
+  "name": "@allmind/plugin-workspace",
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Cordis plugin exposing Lachesis isolated run workspaces, immutable delivery artifacts, git three-way integration, and explicit local apply",
+  "description": "Cordis plugin exposing ALLMIND isolated run workspaces, immutable delivery artifacts, git three-way integration, and explicit local apply",
   "engines": {
     "node": ">=24"
   },
@@ -31,7 +31,7 @@
   "dependencies": {
     "@deepseek-ai/cordis": "~4.0.4",
     "@deepseek-ai/schemastery": "~3.18.4",
-    "@lachesis/contracts": "workspace:*"
+    "@allmind/contracts": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.5.2",

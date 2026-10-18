@@ -57,7 +57,7 @@ async function publishPhase1(
       join(store.runDir(run.runId), `delivery-${deliveryId}.index`),
       store,
     )
-    await pinRef(tool, bare, `refs/lachesis/deliveries/${deliveryId}`, gitCommit)
+    await pinRef(tool, bare, `refs/allmind/deliveries/${deliveryId}`, gitCommit)
   }
   const manifest: FrozenManifest = {
     deliveryId,
@@ -238,7 +238,7 @@ export async function writeCheckpoint(
       tool, bare, run.baseRef, run.originBaseRef ?? run.baseRef, files, id,
       join(store.runDir(run.runId), `checkpoint-${id}.index`), store,
     )
-    await pinRef(tool, bare, `refs/lachesis/checkpoints/${id}`, gitCommit)
+    await pinRef(tool, bare, `refs/allmind/checkpoints/${id}`, gitCommit)
   }
   const manifest: FrozenManifest = {
     deliveryId: id,
@@ -441,11 +441,11 @@ async function writeDeliveryCommit(
     '-p',
     run.baseRef,
     '-m',
-    `lachesis-delivery ${deliveryId}`,
+    `allmind-delivery ${deliveryId}`,
   ], { env })
   // A preexisting ref may belong to an older delivery whose metadata was
   // lost. Git's compare-and-swap create prevents silently redirecting it.
-  await git.run(['update-ref', `refs/lachesis/deliveries/${deliveryId}`, commit, '0'.repeat(commit.length)])
+  await git.run(['update-ref', `refs/allmind/deliveries/${deliveryId}`, commit, '0'.repeat(commit.length)])
   await rmRetry(indexFile).catch(() => undefined)
   return commit
 }

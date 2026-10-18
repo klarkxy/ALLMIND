@@ -36,7 +36,7 @@ export type RunState =
   | 'failed'
 
 /**
- * Delivery is owned by the Lachesis service, not the worker.
+ * Delivery is owned by the ALLMIND service, not the worker.
  * A finished prompt never auto-accepts.
  */
 export type DeliveryStatus = 'none' | 'pending_acceptance'
@@ -140,6 +140,9 @@ export interface RouteSelection {
   reasoningEffort?: string
   modelOptionValue: string
   configOptions: SessionConfigOption[]
+  /** ACP session model catalog when the agent reports one. */
+  availableModels?: Array<{ modelId: string; name?: string; description?: string }>
+  currentModelId?: string
 }
 
 export interface ProcessFacts {
@@ -154,6 +157,8 @@ export interface ProcessFacts {
    * separate tool enforcement; trusted-host records the managed range only.
    */
   sandbox: RunSandboxFacts
+  /** Resolved harness program that this range executed. */
+  executable?: { path: string; harnessId: string }
 }
 
 export interface RunSpec {
@@ -249,6 +254,10 @@ export type RunEvent =
       /** Affected file paths merged the same way; entries carry paths only. */
       locations?: string[]
       rawInput?: unknown
+      /** Complete JSON object reassembled from streamed tool_call content text. */
+      argumentsFromContent?: Record<string, unknown>
+      /** Paths from ACP diff content entries of the latest tool_call update. */
+      diffPaths?: string[]
       options: PermissionOption[]
     }
   | { type: 'prompt_ended'; stopReason: StopReason }
@@ -297,8 +306,33 @@ export interface DshAcpExecutor {
   executionPolicySupport?(policy: ExecutionPolicyRequest): ExecutionPolicySupport
   /** Only pass a fresh service-owned Run workspace, never the user's project target. */
   checkReadiness?(spec: Pick<RunSpec, 'cwd' | 'dshHome' | 'sandbox' | 'harnessId' | 'harnessConfig'>): Promise<RuntimeReadiness>
+  /**
+   * Resolve and launch-check the harness program without opening a session.
+   * Launches run in a managed range through the same SubprocessHost as Runs.
+   */
+  inspectExecutable?(harnessId: string, config: Record<string, unknown>): Promise<ExecutableInspection>
   start(spec: RunSpec): Promise<RunHandle>
   closeAll(): Promise<void>
+}
+
+export type CliProgramSource = 'configured' | 'default' | 'fallback' | 'pinned'
+
+export interface ExecutableInspection {
+  harnessId: string
+  program: {
+    status: 'found' | 'missing' | 'invalid'
+    path: string | null
+    argv: string[] | null
+    source: CliProgramSource | null
+    detail: string | null
+  }
+  launch: {
+    status: 'passed' | 'failed' | 'skipped'
+    version: string | null
+    exitCode: number | null
+    detail: string | null
+  }
+  checkedAt: string
 }
 
 export interface RuntimeReadiness {

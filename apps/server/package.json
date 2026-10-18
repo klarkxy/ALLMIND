@@ -1,9 +1,9 @@
 {
-  "name": "@lachesis/server",
+  "name": "@allmind/server",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "The Lachesis browser service: the JSON API and the SPA fallback over the plugin-provided operations",
+  "description": "The ALLMIND browser service: the JSON API and the SPA fallback over the plugin-provided operations",
   "exports": {
     ".": {
       "types": "./dist/plugin.d.ts",
@@ -13,17 +13,17 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "~4.0.4",
     "@deepseek-ai/dsh-host-webserver": "0.1.7-alpha.2",
     "@deepseek-ai/schemastery": "~3.18.4",
-    "@lachesis/contracts": "workspace:*",
-    "@lachesis/plugin-domain": "workspace:*",
-    "@lachesis/plugin-runtime-dsh": "workspace:*",
-    "@lachesis/plugin-scheduler": "workspace:*",
-    "@lachesis/plugin-workspace": "workspace:*",
+    "@allmind/contracts": "workspace:*",
+    "@allmind/plugin-domain": "workspace:*",
+    "@allmind/plugin-runtime-dsh": "workspace:*",
+    "@allmind/plugin-scheduler": "workspace:*",
+    "@allmind/plugin-workspace": "workspace:*",
     "@modelcontextprotocol/node": "2.0.0",
     "@modelcontextprotocol/server": "2.0.0",
     "zod": "^4.6.5"

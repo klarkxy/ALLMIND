@@ -11,7 +11,7 @@ import { MIGRATION_V1 } from '../src/schema.ts'
 import { delivery, idem, issueInput, openTemp, operator, profileInput, projectInput, seedBasic, workerA } from './helpers.ts'
 
 test('V1 data migrates in place, and newer schema is rejected', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'lachesis-v1-'))
+  const dir = mkdtempSync(join(tmpdir(), 'allmind-v1-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const databasePath = join(dir, 'domain.sqlite')
   const db = new DatabaseSync(databasePath)

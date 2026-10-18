@@ -1,10 +1,10 @@
-# Lachesis 工单执行与存储设计
+# ALLMIND 工单执行与存储设计
 
 日期：2026-10-04  
 状态：已完成 Grok 与 Claude 交叉讨论及架构复核；用户限定的第一阶段已施工并完成实机验收。详见 [验收记录](phase1-acceptance-2026-10-04.md)。  
 源码依据：`2371bc6c8e50614b73bf19505c225676ec840d3f`。本文件补全只读与读写工单、磁盘预算及回收设计，不修改既有数据或宣布旧 API 退役。
 
-Lachesis 继续采用 Cordis 插件和 Bundle，接收调用方选择 harness 的工单，在明确的执行边界内并发运行，返回可独立保存和消费的冻结交付。验收、集成和应用继续提供显式工具，决策属于调用方。磁盘占用由活动执行、不可变基线和交付保留共同决定，不能随着排队工单数量线性复制整个项目。
+ALLMIND 继续采用 Cordis 插件和 Bundle，接收调用方选择 harness 的工单，在明确的执行边界内并发运行，返回可独立保存和消费的冻结交付。验收、集成和应用继续提供显式工具，决策属于调用方。磁盘占用由活动执行、不可变基线和交付保留共同决定，不能随着排队工单数量线性复制整个项目。
 
 ## 设计目标与完成条件
 
@@ -56,7 +56,7 @@ interface RunInputBinding {
 
 ```text
 dataRoot/
-  lachesis.sqlite
+  allmind.sqlite
   artifacts/
     baselines/<baselineId>/        原始清单与必要 Git 对象
     blobs/<contentHash>/          按内容保存的原始或变更文件

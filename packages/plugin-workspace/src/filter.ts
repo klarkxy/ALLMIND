@@ -1,7 +1,7 @@
 import { Git } from './git.ts'
 
 /** Top-level run-workspace directory carrying issue attachments; never part of a delivery. */
-export const REFERENCES_DIR = '.lachesis-refs'
+export const REFERENCES_DIR = '.allmind-refs'
 
 const SENSITIVE_BASENAMES = new Set([
   '.env',

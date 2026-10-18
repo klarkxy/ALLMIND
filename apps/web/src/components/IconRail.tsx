@@ -17,12 +17,18 @@ function RailButton({
   icon: Icon,
   active,
   badge,
+  id,
+  expanded,
+  controls,
   onClick,
 }: {
   label: string
   icon: LucideIcon
   active?: boolean
   badge?: number
+  id?: string
+  expanded?: boolean
+  controls?: string
   onClick: () => void
 }) {
   return (
@@ -32,6 +38,9 @@ function RailButton({
           type="button"
           onClick={onClick}
           aria-label={label}
+          id={id}
+          aria-expanded={expanded}
+          aria-controls={controls}
           className={cn(
             'relative flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground',
             active && 'bg-white/[0.08] text-foreground',
@@ -55,12 +64,14 @@ function RailButton({
 export function IconRail({
   needsYou,
   feedOpen,
+  feedPanelId,
   onPalette,
   onCreate,
   onToggleFeed,
 }: {
   needsYou: number
   feedOpen: boolean
+  feedPanelId: string
   onPalette: () => void
   onCreate: () => void
   onToggleFeed: () => void
@@ -80,7 +91,7 @@ export function IconRail({
       <RailButton label="新建任务" icon={Plus} onClick={onCreate} />
       <div className="my-1.5 h-px w-5 bg-border" />
       <RailButton label="任务看板" icon={KanbanSquare} active={onIssues} badge={needsYou} onClick={goIssues} />
-      <RailButton label="调度动态" icon={Activity} active={feedOpen} onClick={onToggleFeed} />
+      <RailButton label="调度动态" icon={Activity} id="scheduler-feed-toggle" expanded={feedOpen} controls={feedPanelId} active={feedOpen} onClick={onToggleFeed} />
       <RailButton label="运行调度" icon={CalendarClock} active={path === '/dispatch'} onClick={go('/dispatch')} />
       <RailButton label="执行配置" icon={SlidersHorizontal} active={path.startsWith('/profiles')} onClick={go('/profiles')} />
       <RailButton label="设置" icon={Settings} active={path === '/settings'} onClick={go('/settings')} />

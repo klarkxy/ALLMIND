@@ -7,7 +7,7 @@ import { controlPath } from '../src/prepare.ts'
 
 for (const kind of ['files', 'git'] as const) {
   test(`review: ${kind} uses the immutable origin across cumulative rework`, { timeout: 60_000 }, async (t) => {
-    const ctx = await makeWorkspace(`lachesis-review-${kind}-`)
+    const ctx = await makeWorkspace(`allmind-review-${kind}-`)
     t.after(ctx.cleanup)
     await write(ctx.projectRoot, 'app.txt', 'original\n')
     await write(ctx.projectRoot, 'removed.txt', 'remove me\n')
@@ -39,7 +39,7 @@ for (const kind of ['files', 'git'] as const) {
 }
 
 test('review: binary, oversized and invalid UTF-8 do not become misleading text diffs', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-review-bounds-')
+  const ctx = await makeWorkspace('allmind-review-bounds-')
   t.after(ctx.cleanup)
   const run = await ctx.ws.prepareRun({ runId: 'bounds', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
   await write(run.workspacePath, 'binary.bin', new Uint8Array([0, 1, 2]))

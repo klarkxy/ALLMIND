@@ -82,17 +82,17 @@ async page => {
   for (let i = 0; i < 20; i++) await picker.getByRole('checkbox').nth(i).check()
   assert(await picker.getByRole('checkbox').nth(20).isDisabled(), 'reference cap not enforced')
   for (let i = 1; i < 20; i++) await picker.getByRole('checkbox').nth(i).uncheck()
-  await page.screenshot({ path: '.lachesis/worker-context-create.png', fullPage: true })
+  await page.screenshot({ path: '.allmind/worker-context-create.png', fullPage: true })
   await page.getByRole('button', { name: '创建任务', exact: true }).click()
   await page.waitForURL('**/issues/new-ticket*')
   assert(created.length === 1, 'unexpected submit count')
   assert(JSON.stringify(created[0].relatedIssues) === JSON.stringify([{ issueId: source.id }]), 'creation must let server pin omitted deliveryId')
   await page.goto(`${origin}/issues/followup-old?tab=brief`)
   await page.getByText('该份不是当前已验收交付', { exact: false }).waitFor()
-  await page.screenshot({ path: '.lachesis/worker-context-linked.png', fullPage: true })
+  await page.screenshot({ path: '.allmind/worker-context-linked.png', fullPage: true })
   await page.getByRole('link', { name: '固定交付 · delivery-old', exact: true }).click()
   await page.waitForURL('**/issues/source?tab=review&delivery=delivery-old')
   await page.locator('#delivery-delivery-old').waitFor()
   assert(await page.locator('#delivery-delivery-old').isVisible(), 'historical delivery anchor unavailable')
-  return { passed: ['project switch clears references', 'historical server search and pagination', 'selection persists across pages', '20 reference limit', 'server-time pinning payload', 'old delivery status', 'exact historical delivery navigation'], screenshots: ['.lachesis/worker-context-create.png', '.lachesis/worker-context-linked.png'] }
+  return { passed: ['project switch clears references', 'historical server search and pagination', 'selection persists across pages', '20 reference limit', 'server-time pinning payload', 'old delivery status', 'exact historical delivery navigation'], screenshots: ['.allmind/worker-context-create.png', '.allmind/worker-context-linked.png'] }
 }

@@ -3,10 +3,10 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { Issue, Profile, Project } from '@lachesis/contracts'
-import type { DshAcpExecutor, PermissionAnswer, RunEvent, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
+import type { Issue, Profile, Project } from '@allmind/contracts'
+import type { DshAcpExecutor, PermissionAnswer, RunEvent, RunHandle, RunSpec } from '@allmind/plugin-runtime-dsh'
 import { AgentTools, type AgentStatus } from '../src/agent.ts'
-import { LachesisApplication } from '../src/application.ts'
+import { AllmindApplication } from '../src/application.ts'
 
 const browser = { kind: 'browser' as const, id: 'test-operator', projectIds: null, permissions: null }
 const agent = { kind: 'agent' as const, id: 'local-agent', projectIds: null, permissions: null }
@@ -45,10 +45,10 @@ class PermissionWorker implements DshAcpExecutor {
 }
 
 async function setup(runtime: DshAcpExecutor) {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-perm-routing-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-perm-routing-'))
   const target = join(root, 'target')
   await mkdir(target)
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   const tools = new AgentTools(app)
   const invoke = (operation: string, input: Record<string, unknown>, key: string | null = null) =>
     app.invoke(operation, input, { actor: browser, idempotencyKey: key })
@@ -115,7 +115,12 @@ test('an undecidable kind escalates to a question the agent sees in check', { ti
     assert.equal(status.needsInput, true)
     assert.equal(status.done, false)
     assert.equal(status.pendingQuestions.length, 1)
-    assert.match(status.pendingQuestions[0]!.items[0]!.text, /（other）/)
+    assert.match(status.pendingQuestions[0]!.items[0]!.text, /允许执行（other，opaque tool action）/)
+    const context = status.pendingQuestions[0]!.items[0]!.context
+    assert.equal(context?.type, 'permission')
+    assert.equal(context?.pathStatus, 'not_applicable')
+    assert.equal(context?.toolKind, 'other')
+    assert.ok(context!.expiresAt > context!.createdAt)
     await s.tools.call('answer', { issueId: issue.id, questionId: status.pendingQuestions[0]!.questionId,
       answers: { optionId: 'allow' } }, agent)
     await s.waitFor(() => s.app.domain.getIssue(issue.id).status === 'awaiting_review', 'review')
@@ -123,10 +128,10 @@ test('an undecidable kind escalates to a question the agent sees in check', { ti
   } finally { await s.close() }
 })
 
-test('an unanswered escalated permission expires as a lachesis-timeout rejection', { timeout: 20_000 }, async () => {
+test('an unanswered escalated permission expires as an allmind-timeout rejection', { timeout: 20_000 }, async () => {
   const worker = new PermissionWorker(() => ({ toolKind: 'other', title: 'opaque tool action' }))
-  const prior = process.env.LACHESIS_PERMISSION_TIMEOUT_MS
-  process.env.LACHESIS_PERMISSION_TIMEOUT_MS = '200'
+  const prior = process.env.ALLMIND_PERMISSION_TIMEOUT_MS
+  process.env.ALLMIND_PERMISSION_TIMEOUT_MS = '200'
   const s = await setup(worker)
   try {
     s.app.start()
@@ -141,8 +146,8 @@ test('an unanswered escalated permission expires as a lachesis-timeout rejection
     assert.ok(events.some((event) => event.type === 'question.asked'), 'the question was asked')
     assert.ok(events.some((event) => event.type === 'question.answered'), 'the timeout answered the question')
   } finally {
-    if (prior === undefined) delete process.env.LACHESIS_PERMISSION_TIMEOUT_MS
-    else process.env.LACHESIS_PERMISSION_TIMEOUT_MS = prior
+    if (prior === undefined) delete process.env.ALLMIND_PERMISSION_TIMEOUT_MS
+    else process.env.ALLMIND_PERMISSION_TIMEOUT_MS = prior
     await s.close()
   }
 })

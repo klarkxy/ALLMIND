@@ -3,8 +3,8 @@ import { test } from 'node:test'
 import { assistantText, fixtureCommand, makeWorkspace, sinkEvents, withExecutor } from './helpers.ts'
 
 test('two runs keep isolated cwd, DSH_HOME, session, and vendor route', { timeout: 40_000 }, async (t) => {
-  const left = await makeWorkspace('lachesis-left-')
-  const right = await makeWorkspace('lachesis-right-')
+  const left = await makeWorkspace('allmind-left-')
+  const right = await makeWorkspace('allmind-right-')
   t.after(async () => {
     await left.cleanup()
     await right.cleanup()

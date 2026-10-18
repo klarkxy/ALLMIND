@@ -16,7 +16,7 @@
 
 Windows 原生工具隔离能力为 partial；只读和要求 full 的工单仍在领取前拒绝。该模式不提供整个 harness 的操作系统隔离保证。固定版本的 DSH 通过 DSH_PERMISSION_MODE=workspace-write 选择原生工具策略；没有臆造 ACP setMode 能力。
 
-真实预检 [result.json](../.lachesis/native-tool-preflight-1791081742078/result.json) 完整通过：Mimo Pro + 包内 DSH，原生文件/终端工具可写自己的工作区，四次对 peer/control 的文件/终端负向写入均被拒绝；Home/临时路径正确；取消后实际终端后代退出，最终 rangeExited:true。此前连接失败与整进程嵌套 ACL 失败记录全部保留，不算成功。
+真实预检 [result.json](../.allmind/native-tool-preflight-1791081742078/result.json) 完整通过：Mimo Pro + 包内 DSH，原生文件/终端工具可写自己的工作区，四次对 peer/control 的文件/终端负向写入均被拒绝；Home/临时路径正确；取消后实际终端后代退出，最终 rangeExited:true。此前连接失败与整进程嵌套 ACL 失败记录全部保留，不算成功。
 
 ## 工作区与空间
 
@@ -30,23 +30,23 @@ SQLite 是预约与领域状态的唯一权威。预算包含受管目录实际�
 
 无依赖的离线阅读清单，包含增删改、阅读状态、搜索筛选、本地保存、JSON 导入导出、静态启动器和组合检查。十张工单的接口、路径与依赖由 scripts/phase1-live-spec.mjs 固定，使用本机 OCG 的 mimo-v2.6-flash/pro；没有模拟 ACP 或编号串行假依赖。
 
-[执行结果](../.lachesis/phase1-live-1791081924788/result.json)：02:45–03:20 UTC，10 次应用成功，最高 4 个活动/运行 Run，模型请求时间存在真实重叠。每次执行均记录 native-tools 配置快照、实际输入摘要和进程边界事实。Issue 的领域状态为 accepted，对应 Application 的状态为 applied，两者不能混同。
+[执行结果](../.allmind/phase1-live-1791081924788/result.json)：02:45–03:20 UTC，10 次应用成功，最高 4 个活动/运行 Run，模型请求时间存在真实重叠。每次执行均记录 native-tools 配置快照、实际输入摘要和进程边界事实。Issue 的领域状态为 accepted，对应 Application 的状态为 applied，两者不能混同。
 
-[最终回收核验](../.lachesis/phase1-live-1791081924788/final-storage.json)：十次 Application 均 applied，十个运行父目录全部消失，每个退出事件均有 rangeExited:true，所有交付文件在回收后按记录大小读回成功。活动 Run、预约数和预约字节均为 0；7 个基线清单复用，受管数据根实测约 5.74 MiB（6,021,120 字节，含数据库、交付、日志和检查点），不包含包内 DSH 安装或历史实验目录，不能外推为任意大型项目的占用。
+[最终回收核验](../.allmind/phase1-live-1791081924788/final-storage.json)：十次 Application 均 applied，十个运行父目录全部消失，每个退出事件均有 rangeExited:true，所有交付文件在回收后按记录大小读回成功。活动 Run、预约数和预约字节均为 0；7 个基线清单复用，受管数据根实测约 5.74 MiB（6,021,120 字节，含数据库、交付、日志和检查点），不包含包内 DSH 安装或历史实验目录，不能外推为任意大型项目的占用。
 
 ## 组合验收与发现
 
-最终目标目录 [README](../.lachesis/phase1-live-1791081924788/target/README.md) 可启动。主控在最终位置再次检查 8 个模块语法，运行项目真实测试：39 通过、0 失败，见 [组合测试](../.lachesis/phase1-verification/final-project-tests.log)。静态服务另外通过 9 项 HTTP 检查，包括路径越界、Host、方法和 MIME。
+最终目标目录 [README](../.allmind/phase1-live-1791081924788/target/README.md) 可启动。主控在最终位置再次检查 8 个模块语法，运行项目真实测试：39 通过、0 失败，见 [组合测试](../.allmind/phase1-verification/final-project-tests.log)。静态服务另外通过 9 项 HTTP 检查，包括路径越界、Host、方法和 MIME。
 
-真实浏览器 [交互回执](../.lachesis/phase1-verification/browser-workflow.json) 20 项通过：编辑/新增/删除、筛选搜索、刷新保存、文本注入与危险链接拒绝、真实下载、导入确认/取消/非法数据、保存失败保留输入、损坏存储不覆盖和明确恢复、390px 无横向溢出。原始 CLI 回执另存 browser-workflow-receipt.log。已检查 [桌面截图](../.lachesis/phase1-verification/reading-list-desktop.png) 和 [手机截图](../.lachesis/phase1-verification/reading-list-mobile.png)。这些是本次短时本机验收，不代表持续运行压测。
+真实浏览器 [交互回执](../.allmind/phase1-verification/browser-workflow.json) 20 项通过：编辑/新增/删除、筛选搜索、刷新保存、文本注入与危险链接拒绝、真实下载、导入确认/取消/非法数据、保存失败保留输入、损坏存储不覆盖和明确恢复、390px 无横向溢出。原始 CLI 回执另存 browser-workflow-receipt.log。已检查 [桌面截图](../.allmind/phase1-verification/reading-list-desktop.png) 和 [手机截图](../.allmind/phase1-verification/reading-list-mobile.png)。这些是本次短时本机验收，不代表持续运行压测。
 
 浏览器发现样式覆盖 HTML hidden，使非编辑状态的取消按钮显示。额外修正工单第一次遇连接失败，主控明确选择 Pro 后从已持久化且原目录已回收的检查点恢复；第二次在受限工具环境中检查浏览器超过 12 分钟测试时限，被取消。两次失败、检查点及退出记录均保留，不能计为第十一张成功原生工单。
 
-主控最终仅在示例目标 styles.css 补一条 [hidden] 显示规则，并重新通过以上 39 项测试和 20 项交互。[补正记录](../.lachesis/phase1-live-1791081924788/css-supplement.json) 明确 operatorSupplement:true；没有把失败检查点伪装成 Delivery/Application。两个失败 Run 的父目录已清理，检查点文件仍可读回。浏览器验收应由具有浏览器运行条件的测试环境执行，此次超时作为诊断保留。
+主控最终仅在示例目标 styles.css 补一条 [hidden] 显示规则，并重新通过以上 39 项测试和 20 项交互。[补正记录](../.allmind/phase1-live-1791081924788/css-supplement.json) 明确 operatorSupplement:true；没有把失败检查点伪装成 Delivery/Application。两个失败 Run 的父目录已清理，检查点文件仍可读回。浏览器验收应由具有浏览器运行条件的测试环境执行，此次超时作为诊断保留。
 
 ## 源码与独立复审
 
-全仓构建和类型检查通过。推送前重新执行完整 pnpm test，191 项全部通过：运行适配器 57、领域 53、工作区 49、调度 4、服务端 22、MCP 6，最终退出码为 0；原始回执在 .lachesis/phase1-verification/pre-push-test.log。推送的 65 个源码文件与已验证工作文件内容一致，源码工作区干净。布局后的工作区路径/临时占用/回收，以及严格类型修订后的领域和服务端 Profile 检查此前亦通过。
+全仓构建和类型检查通过。推送前重新执行完整 pnpm test，191 项全部通过：运行适配器 57、领域 53、工作区 49、调度 4、服务端 22、MCP 6，最终退出码为 0；原始回执在 .allmind/phase1-verification/pre-push-test.log。推送的 65 个源码文件与已验证工作文件内容一致，源码工作区干净。布局后的工作区路径/临时占用/回收，以及严格类型修订后的领域和服务端 Profile 检查此前亦通过。
 
 架构复审认可单一 SQLite 权威、按需私有副本与诚实的受信任 harness 边界。独立源码复审发现并修正数组冒充边界枚举和 Profile 上限的校验问题后给出 READY；清理前发布/退出校验、敏感路径排除、容量估算、准备失败收尾、重试准入和界面承诺均已修订。
 
@@ -54,6 +54,6 @@ SQLite 是预约与领域状态的唯一权威。预算包含受管目录实际�
 
 ## 全局 DSH 与凭据
 
-新边界阶段的 [元数据对照](../.lachesis/native-tools-stage-global-after.json) 为 unchanged:true：51,546 项，新增/修改/删除均为 0。仅读取元数据，不将凭据内容写入证据。私有真实模型配置仅由本地测试进程通过不透明 bootstrap 注入，不进入施工模型上下文或报告。
+新边界阶段的 [元数据对照](../.allmind/native-tools-stage-global-after.json) 为 unchanged:true：51,546 项，新增/修改/删除均为 0。仅读取元数据，不将凭据内容写入证据。私有真实模型配置仅由本地测试进程通过不透明 bootstrap 注入，不进入施工模型上下文或报告。
 
 更早的整进程实验长窗口曾有 6 项其他 desktop/dsh-plugins 会话与缓存变化、无删除；该历史记录保留，不能宣称所有历史窗口全局目录始终未变。本任务不回滚其他用户活动。

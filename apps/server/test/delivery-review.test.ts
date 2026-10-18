@@ -5,15 +5,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import type { Issue, Profile, Project } from '@lachesis/contracts'
-import type { RunSpec } from '@lachesis/plugin-runtime-dsh'
+import type { Issue, Profile, Project } from '@allmind/contracts'
+import type { RunSpec } from '@allmind/plugin-runtime-dsh'
 import { AgentTools } from '../src/agent.ts'
-import { LachesisApplication } from '../src/application.ts'
+import { AllmindApplication } from '../src/application.ts'
 import { AuthStore } from '../src/auth.ts'
 import { handleHttpApi } from '../src/http.ts'
 
 test('delivery review enforces permission and project scope before reading frozen bytes', { timeout: 30_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-review-http-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-review-http-'))
   const target = join(root, 'target')
   await mkdir(target)
   await writeFile(join(target, 'result.txt'), 'before\n')
@@ -25,7 +25,7 @@ test('delivery review enforces permission and project scope before reading froze
         done: Promise.resolve({ state: 'closed' as const, deliveryStatus: 'pending_acceptance' as const, stopReason: 'end_turn', exitCode: 0, signal: null, rangeExited: true }) }
     }, async closeAll() {},
   }
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   const actor = { kind: 'browser' as const, id: 'test', projectIds: null, permissions: null }
   const invoke = (op: string, input: Record<string, unknown>, key: string | null = null) => app.invoke(op, input, { actor, idempotencyKey: key })
   const auth = new AuthStore(join(root, 'data'))
@@ -56,6 +56,31 @@ test('delivery review enforces permission and project scope before reading froze
     assert.equal(response.headers.get('cache-control'), 'no-store')
     assert.deepEqual((await response.json() as { data: unknown }).data, { path: 'result.txt', kind: 'modified', before: 'before\n', after: 'after\n', binary: false, truncated: false, unavailableReason: null })
     assert.equal((await fetch(url.replace('result.txt', '..%2Fresult.txt'), { headers: { authorization: `Bearer ${allowed.token}` } })).status, 400)
+    const issueOnly = auth.createToken([project.id], ['issue.read'])
+    const both = auth.createToken([project.id], ['issue.read', 'delivery.read'])
+    const agentUrl = `http://127.0.0.1:${address.port}/api/v1/agent/get_result`
+    const agentResult = (token: string, path?: string) => fetch(agentUrl, { method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ issueId: issue.id, ...(path !== undefined ? { path } : {}) }) })
+    assert.equal((await agentResult(issueOnly.token)).status, 200, 'issue summaries remain readable')
+    for (const path of ['result.txt', '../result.txt']) {
+      const denied = await agentResult(issueOnly.token, path)
+      assert.equal(denied.status, 403)
+      assert.equal((await denied.json() as { error: { code: string } }).error.code, 'permission_denied')
+    }
+    const agentAllowed = await agentResult(both.token, 'result.txt')
+    assert.equal(agentAllowed.status, 200)
+    assert.equal((await agentAllowed.json() as { data: { after: string } }).data.after, 'after\n')
+    assert.equal((await agentResult(auth.createToken(['other-project'], ['*']).token, 'result.txt')).status, 403)
+    const readActor = { kind: 'token' as const, id: 'direct', projectIds: [project.id], permissions: ['issue.read'] }
+    for (const read of [
+      () => app.readDeliveryFile(readActor, detail.deliveries[0]!.id, 'result.txt'),
+      () => app.reviewDeliveryFile(readActor, detail.deliveries[0]!.id, 'result.txt'),
+      () => app.readCheckpointFile(readActor, 'unknown-checkpoint', 'result.txt'),
+    ]) await assert.rejects(read(), (error: unknown) => (error as { code: string }).code === 'permission_denied')
+    for (const allowedActor of [actor, { ...actor, kind: 'agent' as const }, { ...readActor, permissions: ['*'] }]) {
+      assert.equal((await app.reviewDeliveryFile(allowedActor, detail.deliveries[0]!.id, 'result.txt')).after, 'after\n')
+    }
     const accepted = await invoke('issue.accept', { issueId: issue.id, deliveryId: detail.deliveries[0]!.id, expectedIssueVersion: detail.issue.version }) as Issue
     const projectedApplied = async () => ((await invoke('issue.list', { projectId: project.id })) as { items: Issue[] }).items.find(item => item.id === issue.id)?.applied ?? null
     assert.equal(await projectedApplied(), null)

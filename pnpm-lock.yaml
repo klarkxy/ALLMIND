@@ -27,7 +27,7 @@ importers:
 
   apps/cli:
     dependencies:
-      '@lachesis/contracts':
+      '@allmind/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       zod:
@@ -49,19 +49,19 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ~3.18.4
         version: 3.18.4
-      '@lachesis/contracts':
+      '@allmind/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@lachesis/plugin-domain':
+      '@allmind/plugin-domain':
         specifier: workspace:*
         version: link:../../packages/plugin-domain
-      '@lachesis/plugin-runtime-dsh':
+      '@allmind/plugin-runtime-dsh':
         specifier: workspace:*
         version: link:../../packages/plugin-runtime-dsh
-      '@lachesis/plugin-scheduler':
+      '@allmind/plugin-scheduler':
         specifier: workspace:*
         version: link:../../packages/plugin-scheduler
-      '@lachesis/plugin-workspace':
+      '@allmind/plugin-workspace':
         specifier: workspace:*
         version: link:../../packages/plugin-workspace
       '@modelcontextprotocol/node':
@@ -86,7 +86,7 @@ importers:
       '@fontsource-variable/inter':
         specifier: 5.3.0
         version: 5.3.0
-      '@lachesis/contracts':
+      '@allmind/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       class-variance-authority:
@@ -165,19 +165,19 @@ importers:
       '@deepseek-ai/cordis':
         specifier: ~4.0.4
         version: 4.0.4(@deepseek-ai/cordis-plugin-include@1.0.9)(@deepseek-ai/cordis-plugin-loader@1.0.5)
-      '@lachesis/plugin-domain':
+      '@allmind/plugin-domain':
         specifier: workspace:*
         version: link:../plugin-domain
-      '@lachesis/plugin-runtime-dsh':
+      '@allmind/plugin-runtime-dsh':
         specifier: workspace:*
         version: link:../plugin-runtime-dsh
-      '@lachesis/plugin-scheduler':
+      '@allmind/plugin-scheduler':
         specifier: workspace:*
         version: link:../plugin-scheduler
-      '@lachesis/plugin-workspace':
+      '@allmind/plugin-workspace':
         specifier: workspace:*
         version: link:../plugin-workspace
-      '@lachesis/server':
+      '@allmind/server':
         specifier: workspace:*
         version: link:../../apps/server
 
@@ -195,7 +195,7 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ~3.18.4
         version: 3.18.4
-      '@lachesis/contracts':
+      '@allmind/contracts':
         specifier: workspace:*
         version: link:../contracts
 
@@ -252,7 +252,7 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ~3.18.4
         version: 3.18.4
-      '@lachesis/contracts':
+      '@allmind/contracts':
         specifier: workspace:*
         version: link:../contracts
       zod:
@@ -277,16 +277,16 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ~3.18.4
         version: 3.18.4
-      '@lachesis/contracts':
+      '@allmind/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@lachesis/plugin-domain':
+      '@allmind/plugin-domain':
         specifier: workspace:*
         version: link:../plugin-domain
-      '@lachesis/plugin-runtime-dsh':
+      '@allmind/plugin-runtime-dsh':
         specifier: workspace:*
         version: link:../plugin-runtime-dsh
-      '@lachesis/plugin-workspace':
+      '@allmind/plugin-workspace':
         specifier: workspace:*
         version: link:../plugin-workspace
     devDependencies:
@@ -305,7 +305,7 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ~3.18.4
         version: 3.18.4
-      '@lachesis/contracts':
+      '@allmind/contracts':
         specifier: workspace:*
         version: link:../contracts
     devDependencies:

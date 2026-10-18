@@ -99,6 +99,7 @@ const REASON_META: Record<DispatchReason, { label: string; cls: string }> = {
   ready: { label: '可派发', cls: 'bg-status-accepted/15 text-status-accepted' },
   dependency: { label: '等待依赖', cls: 'bg-[#f59e0b]/15 text-[#f59e0b]' },
   paused: { label: '项目暂停', cls: 'bg-white/10 text-muted-foreground' },
+  archived: { label: '项目已归档', cls: 'bg-white/10 text-muted-foreground' },
   environment: { label: '环境未通过', cls: 'bg-status-failed/15 text-status-failed' },
   global_capacity: { label: '并发已满', cls: 'bg-[#f59e0b]/15 text-[#f59e0b]' },
   storage_capacity: { label: '存储不足', cls: 'bg-status-failed/15 text-status-failed' },
@@ -197,7 +198,7 @@ export function SchedulerFeed({ onCollapse, onCreate }: { onCollapse: () => void
   ]
 
   return (
-    <div className="flex h-full w-[380px] flex-col border-r border-border bg-surface">
+    <div className="flex h-full min-h-0 w-full flex-col border-r border-border bg-surface">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
         <span className="text-[13px] font-semibold text-foreground">调度动态</span>
         <div className="ml-1 flex items-center gap-0.5 rounded-lg bg-white/[0.05] p-0.5" role="tablist" aria-label="调度面板">

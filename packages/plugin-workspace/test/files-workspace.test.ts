@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { makeWorkspace, stopped, write } from './helpers.ts'
 
 test('files: two tickets snapshot independently', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-files-par-')
+  const ctx = await makeWorkspace('allmind-files-par-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, '.gitignore', '*.log\n')
   await write(ctx.projectRoot, 'app.js', 'base\n')
@@ -25,7 +25,7 @@ test('files: two tickets snapshot independently', { timeout: 60_000 }, async (t)
 })
 
 test('files: rework starts with the frozen prior delivery and keeps cumulative changes', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-files-rework-')
+  const ctx = await makeWorkspace('allmind-files-rework-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'base.txt', 'base\n')
   const first = await ctx.ws.prepareRun({ runId: 'run-first', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
@@ -37,13 +37,13 @@ test('files: rework starts with the frozen prior delivery and keeps cumulative c
   await write(second.workspacePath, 'second.txt', 'second\n')
   const frozen = await ctx.ws.freezeDelivery({ runId: 'run-second', deliveryId: 'del-second', worker: stopped })
   assert.deepEqual(frozen.files.map((file) => file.path).sort(), ['first.txt', 'second.txt'])
-  // Lachesis never writes the project; the main agent applies the delivery itself.
+  // ALLMIND never writes the project; the main agent applies the delivery itself.
   await assert.rejects(access(join(ctx.projectRoot, 'first.txt')))
   await assert.rejects(access(join(ctx.projectRoot, 'second.txt')))
 })
 
 test('files: rework retains the original merge base and conflicts with external edits', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-files-rework-conflict-')
+  const ctx = await makeWorkspace('allmind-files-rework-conflict-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.txt', 'original\n')
   const first = await ctx.ws.prepareRun({ runId: 'run-first', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
@@ -60,7 +60,7 @@ test('files: rework retains the original merge base and conflicts with external 
 })
 
 test('files: freeze untracked/binary/delete; filter ignored and secrets', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-files-frz-')
+  const ctx = await makeWorkspace('allmind-files-frz-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, '.gitignore', '*.log\n')
   await write(ctx.projectRoot, 'app.js', 'base\n')
@@ -88,27 +88,27 @@ test('files: freeze untracked/binary/delete; filter ignored and secrets', { time
   assert.equal(kinds['.env'], undefined)
 })
 
-test('files: top-level .lachesis-refs never enters a delivery or checkpoint', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-files-refs-')
+test('files: top-level .allmind-refs never enters a delivery or checkpoint', { timeout: 60_000 }, async (t) => {
+  const ctx = await makeWorkspace('allmind-files-refs-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.js', 'base\n')
   const prepared = await ctx.ws.prepareRun({ runId: 'run-refs', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
   await write(prepared.workspacePath, 'result.txt', 'done\n')
-  await write(prepared.workspacePath, '.lachesis-refs/notes.md', 'attachment\n')
-  await write(prepared.workspacePath, '.lachesis-refs/nested/spec.txt', 'edited by worker\n')
-  await write(prepared.workspacePath, 'src/.lachesis-refs/inner.txt', 'nested is not reserved\n')
+  await write(prepared.workspacePath, '.allmind-refs/notes.md', 'attachment\n')
+  await write(prepared.workspacePath, '.allmind-refs/nested/spec.txt', 'edited by worker\n')
+  await write(prepared.workspacePath, 'src/.allmind-refs/inner.txt', 'nested is not reserved\n')
   const frozen = await ctx.ws.freezeDelivery({ runId: 'run-refs', deliveryId: 'del-refs', worker: stopped })
   const paths = frozen.files.map((file) => file.path)
   assert.ok(paths.includes('result.txt'))
-  assert.equal(paths.some((path) => path.startsWith('.lachesis-refs')), false)
+  assert.equal(paths.some((path) => path.startsWith('.allmind-refs')), false)
   // Only the top-level directory is reserved; a same-named nested dir is content.
-  assert.ok(paths.includes('src/.lachesis-refs/inner.txt'))
+  assert.ok(paths.includes('src/.allmind-refs/inner.txt'))
   const checkpoint = await ctx.ws.saveCheckpoint({ runId: 'run-refs', checkpointId: 'ck-refs', worker: stopped })
-  assert.equal(checkpoint.files.some((file) => file.path.startsWith('.lachesis-refs')), false)
+  assert.equal(checkpoint.files.some((file) => file.path.startsWith('.allmind-refs')), false)
 })
 
 test('files: freezing a delivery never touches the project target', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-files-target-')
+  const ctx = await makeWorkspace('allmind-files-target-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.js', 'base\n')
   await write(ctx.projectRoot, 'stay.js', 'stay\n')
@@ -127,7 +127,7 @@ test('files: freezing a delivery never touches the project target', { timeout: 6
 })
 
 test('files: sensitive source files stay out of the baseline and the worker view', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-files-secret-')
+  const ctx = await makeWorkspace('allmind-files-secret-')
   t.after(ctx.cleanup)
   const secret = 'SECRET=fake\n'
   await write(ctx.projectRoot, 'app.js', 'v1\n')
@@ -155,7 +155,7 @@ test('files: sensitive source files stay out of the baseline and the worker view
   const frozen = await ctx.ws.freezeDelivery({ runId: 'run-secret', deliveryId: 'del-secret', worker: stopped })
   assert.equal(frozen.files.some((file) => file.path === 'app.js' && file.kind === 'modified'), true)
   assert.equal(frozen.files.some((file) => file.kind === 'deleted' && (file.path === '.env' || file.path.includes('.env') || file.path.includes('id_ed25519'))), false)
-  // The project target keeps its own bytes; Lachesis never writes it.
+  // The project target keeps its own bytes; ALLMIND never writes it.
   assert.equal(await readFile(join(ctx.projectRoot, 'app.js'), 'utf8'), 'v1\n')
   assert.equal(await readFile(join(ctx.projectRoot, '.env'), 'utf8'), secret)
   assert.equal(await readFile(join(ctx.projectRoot, 'config', '.env.local'), 'utf8'), secret)

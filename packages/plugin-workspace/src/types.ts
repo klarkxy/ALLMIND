@@ -1,7 +1,7 @@
 import type {
   FileChange,
   WorkspaceKind,
-} from '@lachesis/contracts'
+} from '@allmind/contracts'
 import type { StoragePolicy } from './ledger.ts'
 
 export type { FileChange, WorkspaceKind }

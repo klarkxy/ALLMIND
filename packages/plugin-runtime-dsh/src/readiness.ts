@@ -157,7 +157,7 @@ export async function checkToolReadiness(
     backend = await factory(spec, timeoutMs)
     controller.signal.throwIfAborted()
     const marker = randomUUID()
-    const name = `.lachesis-readiness-${marker}.txt`
+    const name = `.allmind-readiness-${marker}.txt`
     probePath = join(spec.cwd, name)
     await backend.write(probePath, marker, controller.signal)
     probeOwned = true

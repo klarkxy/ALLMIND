@@ -8,14 +8,14 @@ import type { DshAcpExecutor } from './types.ts'
 export interface Config {
   /** Locked dsh npm version this adapter was implemented against. */
   version?: string
-  /** Close every live Run on SIGINT/SIGTERM. Lachesis drains its own scheduler. */
+  /** Close every live Run on SIGINT/SIGTERM. ALLMIND drains its own scheduler. */
   bindProcessExit?: boolean
 }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Local harness dispatcher. The service key preserves DSH consumer compatibility. */
-    'lachesis.harness.dsh': LachesisHarnessDsh
+    'allmind.harness.dsh': AllmindHarnessDsh
   }
 }
 
@@ -29,7 +29,7 @@ declare module '@deepseek-ai/cordis' {
  * selections dispatch the corresponding local CLI. Draining stays with the scheduler, which
  * knows which ranges it must confirm exited.
  */
-export class LachesisHarnessDsh extends Service {
+export class AllmindHarnessDsh extends Service {
   static inject: string[] = []
   static Config: z<Config> = z.object({
     version: z.string().default(DSH_VERSION),
@@ -40,9 +40,9 @@ export class LachesisHarnessDsh extends Service {
   private built: DshAcpExecutor | null = null
 
   constructor(ctx: Context, config: Config) {
-    super(ctx, 'lachesisHarnessDsh')
+    super(ctx, 'allmindHarnessDsh')
     this.config = config
-    this.ctx.provide('lachesis.harness.dsh', this)
+    this.ctx.provide('allmind.harness.dsh', this)
   }
 
   /** The recorded dsh train version. */
@@ -64,4 +64,4 @@ export class LachesisHarnessDsh extends Service {
   }
 }
 
-export default LachesisHarnessDsh
+export default AllmindHarnessDsh

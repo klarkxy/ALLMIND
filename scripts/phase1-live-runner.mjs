@@ -5,11 +5,11 @@ import { resolve, join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { LachesisApplication } from '../apps/server/dist/application.js'
+import { AllmindApplication } from '../apps/server/dist/application.js'
 import { liveTickets, projectSpec } from './phase1-live-spec.mjs'
 
 const exec = promisify(execFile)
-const root = resolve(process.argv[2] || `.lachesis/phase1-live-${Date.now()}`)
+const root = resolve(process.argv[2] || `.allmind/phase1-live-${Date.now()}`)
 const dataRoot = join(root, 'data')
 const target = join(root, 'target')
 const reportPath = join(root, 'result.json')
@@ -34,7 +34,7 @@ await writeFile(join(dataRoot, 'dsh', 'cordis.patch.yml'), `- id: llm-pi-ai
             name: MiMo Pro
             contextWindow: 200000
 `)
-const app = await LachesisApplication.open(dataRoot)
+const app = await AllmindApplication.open(dataRoot)
 const invoke = (operation, input, idempotencyKey = null) => app.invoke(operation, input, { actor, idempotencyKey })
 const receipt = { root, dataRoot, target, startedAt: new Date().toISOString(), dshVersion: '0.1.7-alpha.2',
   models: ['mimo-v2.6-flash', 'mimo-v2.6-pro'], issues: [], transitions: [], peakActiveRuns: 0, peakRunningRuns: 0,

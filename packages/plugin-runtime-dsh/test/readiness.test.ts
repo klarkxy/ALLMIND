@@ -38,7 +38,7 @@ function fakeBackend(options: { shellError?: Error; sandbox?: boolean; skipWrite
 }
 
 test('readiness requires both real write paths, expected readback, deletion and cleanup', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-success-')
+  const spec = await makeWorkspace('allmind-ready-success-')
   t.after(spec.cleanup)
   const fake = fakeBackend()
   assert.deepEqual(await checkToolReadiness(spec, 3_000, async () => fake.backend), { ready: true, code: null, diagnostic: null })
@@ -49,7 +49,7 @@ test('readiness requires both real write paths, expected readback, deletion and 
 
 test('readiness rejects a host-shell success and a forged write/delete receipt', async (t) => {
   for (const options of [{ sandbox: false }, { skipWrite: true }, { deleteError: true }]) {
-    const spec = await makeWorkspace('lachesis-ready-evidence-')
+    const spec = await makeWorkspace('allmind-ready-evidence-')
     t.after(spec.cleanup)
     const fake = fakeBackend(options)
     const result = await checkToolReadiness(spec, 3_000, async () => fake.backend)
@@ -60,7 +60,7 @@ test('readiness rejects a host-shell success and a forged write/delete receipt',
 })
 
 test('WRITE_OWNER tool-init fault is distinct, redacted, and cleans the exact probe', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-acl-')
+  const spec = await makeWorkspace('allmind-ready-acl-')
   t.after(spec.cleanup)
   await writeFile(join(spec.cwd, 'keep.txt'), 'keep')
   const fake = fakeBackend({ shellError: new Error('windows-acl-run: SetNamedSecurityInfoW failed (Win32 5); TOKEN=secret-example') })
@@ -73,7 +73,7 @@ test('WRITE_OWNER tool-init fault is distinct, redacted, and cleans the exact pr
 })
 
 test('unconfirmed range disposal rejects instead of claiming readiness or deleting evidence', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-range-')
+  const spec = await makeWorkspace('allmind-ready-range-')
   t.after(spec.cleanup)
   const fake = fakeBackend({ shellError: new Error('probe interrupted'), disposeError: new Error('descendant still alive') })
   await assert.rejects(checkToolReadiness(spec, 3_000, async () => fake.backend), RangeExitUnconfirmedError)
@@ -81,7 +81,7 @@ test('unconfirmed range disposal rejects instead of claiming readiness or deleti
 })
 
 test('partially initialized composition retains both failures and unconfirmed range semantics', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-partial-init-')
+  const spec = await makeWorkspace('allmind-ready-partial-init-')
   t.after(spec.cleanup)
   const initializationError = new Error('injected plugin initialization failure')
   const cleanupError = new Error('injected owned-range disposal failure')
@@ -107,7 +107,7 @@ test('partially initialized composition retains both failures and unconfirmed ra
 })
 
 test('readiness refuses default homes and binds private config without revealing values', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-paths-')
+  const spec = await makeWorkspace('allmind-ready-paths-')
   t.after(spec.cleanup)
   let invoked = false
   const result = await checkToolReadiness({ cwd: homedir(), dshHome: spec.dshHome }, 3_000, async () => {
@@ -147,7 +147,7 @@ test('classifier follows error causes but does not turn provider or command erro
 })
 
 test('successful readiness is consumed once and invalidated by config changes, without duplicate probes', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-receipt-')
+  const spec = await makeWorkspace('allmind-ready-receipt-')
   t.after(spec.cleanup)
   const runtime = new DshAcpRuntime({ bindProcessExit: false })
   t.after(() => runtime.closeAll())
@@ -155,7 +155,7 @@ test('successful readiness is consumed once and invalidated by config changes, w
   const prototype = process.platform === 'win32' ? SandboxPwshExecutor.prototype : SandboxBashExecutor.prototype
   t.mock.method(prototype, 'execute', async (request) => {
     commands++
-    const name = request.command.match(/\.lachesis-readiness-([a-f0-9-]+)\.txt/)
+    const name = request.command.match(/\.allmind-readiness-([a-f0-9-]+)\.txt/)
     assert.ok(name)
     const path = join(spec.cwd, name[0])
     const marker = name[1]
@@ -185,7 +185,7 @@ test('successful readiness is consumed once and invalidated by config changes, w
 })
 
 test('configuration identity survives ACL metadata but detects same-size content changes', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-acl-config-')
+  const spec = await makeWorkspace('allmind-ready-acl-config-')
   t.after(spec.cleanup)
   const path = join(spec.dshHome, 'cordis.patch.yml')
   await writeFile(path, 'key: synthetic-a')
@@ -199,7 +199,7 @@ test('configuration identity survives ACL metadata but detects same-size content
 })
 
 test('a configuration change during the probe is rejected', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-race-')
+  const spec = await makeWorkspace('allmind-ready-race-')
   t.after(spec.cleanup)
   const fake = fakeBackend()
   const command = fake.backend.command
@@ -231,7 +231,7 @@ test('unsupported full isolation does not compose tools, while read-only reaches
 })
 
 test('readiness identity, cache, and shell follow the explicit root and private env', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-private-')
+  const spec = await makeWorkspace('allmind-ready-private-')
   t.after(spec.cleanup)
   const root = dirname(spec.cwd)
   const base = { workspaceRoot: root, accessMode: 'workspace-write' as const, requireFull: false }
@@ -257,7 +257,7 @@ test('readiness identity, cache, and shell follow the explicit root and private 
   }) => {
     commands++
     seen ??= request
-    const name = request.command.match(/\.lachesis-readiness-([a-f0-9-]+)\.txt/)
+    const name = request.command.match(/\.allmind-readiness-([a-f0-9-]+)\.txt/)
     assert.ok(name)
     const path = join(spec.cwd, name[0])
     const marker = name[1]
@@ -289,7 +289,7 @@ test('readiness identity, cache, and shell follow the explicit root and private 
 })
 
 test('probe cancellation waits for backend cleanup and never reports ready', async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-timeout-')
+  const spec = await makeWorkspace('allmind-ready-timeout-')
   t.after(spec.cleanup)
   const fake = fakeBackend()
   fake.backend.command = async (_, signal) => new Promise((_, reject) => {
@@ -304,7 +304,7 @@ test('probe cancellation waits for backend cleanup and never reports ready', asy
 })
 
 test('installed pinned dsh tool backends either execute confined writes or report an actual environment denial, without a model', { timeout: 60_000 }, async (t) => {
-  const spec = await makeWorkspace('lachesis-ready-native-')
+  const spec = await makeWorkspace('allmind-ready-native-')
   t.after(spec.cleanup)
   const result = await checkToolReadiness(spec, 20_000)
   t.diagnostic(JSON.stringify(result))

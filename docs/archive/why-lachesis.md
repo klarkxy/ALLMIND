@@ -1,4 +1,4 @@
-# 为什么要做 Lachesis？
+# 为什么要做 ALLMIND？
 
 日期：2026-10-02  
 状态：核心定位文档
@@ -13,11 +13,11 @@
 
 ## 和云 Agent 的核心区别
 
-Lachesis 不是「又一个云 agent」，而是针对**企业内网、团队协作、成本敏感、需要审计**场景的解决方案。
+ALLMIND 不是「又一个云 agent」，而是针对**企业内网、团队协作、成本敏感、需要审计**场景的解决方案。
 
 ### 对比表
 
-| 维度 | Devin / Replit Agent | Cursor / Claude Code | Lachesis |
+| 维度 | Devin / Replit Agent | Cursor / Claude Code | ALLMIND |
 |------|---------------------|---------------------|----------|
 | **部署方式** | 云服务 | 本地客户端 | **自托管**（你的机器/内网）|
 | **代码位置** | 上传到第三方云 | 本地 | **完全可控** |
@@ -40,7 +40,7 @@ Lachesis 不是「又一个云 agent」，而是针对**企业内网、团队协
 - Devin 要把代码上传到云端
 - 敏感项目（金融、医疗、政府）不能让代码出内网
 
-**Lachesis**：
+**ALLMIND**：
 - 部署在你自己的机器或企业内网
 - 代码不出公司
 - 所有数据自己持有
@@ -54,7 +54,7 @@ Lachesis 不是「又一个云 agent」，而是针对**企业内网、团队协
 - Cursor 只能用 Cursor 自己的 harness
 - 被供应商锁定，无法选择更好/更便宜的模型
 
-**Lachesis**：
+**ALLMIND**：
 - 可插拔多个 harness（dsh、codex、claude-code、自定义）
 - 可以自己写 adapter 接入公司内部模型
 - 团队共享 API 订阅池（不用每人买一份）
@@ -67,7 +67,7 @@ Lachesis 不是「又一个云 agent」，而是针对**企业内网、团队协
 - Cursor / Claude Code 一次只能跑 1 个任务
 - 想修 20 个类似的 bug，要手动跑 20 次
 
-**Lachesis**：
+**ALLMIND**：
 - 一次提交多张工单（批量）
 - 并发执行（4/8/16，可配置）
 - 智能调度（简单任务用便宜模型，复杂任务用强模型）
@@ -82,7 +82,7 @@ Lachesis 不是「又一个云 agent」，而是针对**企业内网、团队协
 - 改错了只能 undo / revert
 - 没有审计记录
 
-**Lachesis**：
+**ALLMIND**：
 - Agent 在独立工作区执行（不污染主项目）
 - 交付物永久保存（所有改动可追溯）
 - 调用方决定怎么处理（人验收 / 自动 apply / CI 集成）
@@ -145,19 +145,19 @@ Lachesis 不是「又一个云 agent」，而是针对**企业内网、团队协
 
 ### vs Devin
 - **Devin**：云端执行，代码上传到 Devin 云，订阅制
-- **Lachesis**：自托管，代码不出内网，自己的算力和 API
+- **ALLMIND**：自托管，代码不出内网，自己的算力和 API
 
 ### vs Cursor / Claude Code
 - **Cursor/Claude Code**：单任务执行，直接改本地代码，固定 harness
-- **Lachesis**：批量并发，独立工作区，可插拔 harness
+- **ALLMIND**：批量并发，独立工作区，可插拔 harness
 
 ### vs GitHub Copilot Workspace
 - **Copilot Workspace**：云端，GitHub 生态，固定模型
-- **Lachesis**：自托管，任意 git repo，任意模型
+- **ALLMIND**：自托管，任意 git repo，任意模型
 
 ### vs agent-bridge
 - **agent-bridge**：外部 CLI worker 的协调层（Grok Build、Kimi Code 等）
-- **Lachesis**：工单系统 + 多 harness 调度，不依赖外部 worker
+- **ALLMIND**：工单系统 + 多 harness 调度，不依赖外部 worker
 
 ---
 
@@ -189,12 +189,12 @@ Lachesis 不是「又一个云 agent」，而是针对**企业内网、团队协
 4. 调用方能自己决定怎么处理
 5. 交付物永久保存，可审计
 
-**如果这些都做到了，Lachesis 就有价值。**
+**如果这些都做到了，ALLMIND 就有价值。**
 
 ---
 
 ## 参考
 
-- `2026-10-01-decision-lachesis-minimal-system.md`（核心决策）
+- `2026-10-01-decision-allmind-minimal-system.md`（核心决策）
 - `unattended-harness-survey-2026-10-01.md`（同类产品调研）
 - `harness-neutral-plan-2026-10-01.md`（技术细节，已搁置）

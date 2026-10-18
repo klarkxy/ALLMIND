@@ -21,7 +21,7 @@ test('scope checks exact files, subtree ownership and read-only exclusions', () 
 })
 
 test('canonical target lock serializes aliases and nested roots', async (t) => {
-  const ctx = await makeWorkspace('lachesis-lock-')
+  const ctx = await makeWorkspace('allmind-lock-')
   t.after(ctx.cleanup)
   const alias = resolve(ctx.projectRoot, '..', 'project')
   assert.equal(await ctx.ws.targetKey(alias), await ctx.ws.targetKey(ctx.projectRoot))
@@ -49,7 +49,7 @@ test('canonical target lock serializes aliases and nested roots', async (t) => {
 })
 
 test('freezing never writes the project target', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-digest-')
+  const ctx = await makeWorkspace('allmind-digest-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'changed.txt', 'base')
   await write(ctx.projectRoot, 'untouched.txt', 'old')
@@ -61,7 +61,7 @@ test('freezing never writes the project target', { timeout: 60_000 }, async (t) 
 })
 
 test('rework refuses a modified baseline', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-legacy-')
+  const ctx = await makeWorkspace('allmind-legacy-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.txt', 'base')
   const run = await ctx.ws.prepareRun({ runId: 'run-legacy', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
@@ -81,7 +81,7 @@ test('rework refuses a modified baseline', { timeout: 60_000 }, async (t) => {
 })
 
 test('snapshot refuses linked managed files before copying', async (t) => {
-  const ctx = await makeWorkspace('lachesis-linked-')
+  const ctx = await makeWorkspace('allmind-linked-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'real.txt', 'real')
   try { await symlink(join(ctx.projectRoot, 'real.txt'), join(ctx.projectRoot, 'link.txt')) }
@@ -94,7 +94,7 @@ test('snapshot refuses linked managed files before copying', async (t) => {
 })
 
 test('timed-out managed process never reports a successful completion', { timeout: 20_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-timeout-')
+  const ctx = await makeWorkspace('allmind-timeout-')
   t.after(ctx.cleanup)
   try {
     const result = await spawnArgv(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {

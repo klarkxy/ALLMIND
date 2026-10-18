@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import type { Issue, Profile, Project } from '@lachesis/contracts'
-import type { DshAcpExecutor, RunEvent, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
-import { LachesisApplication } from '../src/application.ts'
+import type { Issue, Profile, Project } from '@allmind/contracts'
+import type { DshAcpExecutor, RunEvent, RunHandle, RunSpec } from '@allmind/plugin-runtime-dsh'
+import { AllmindApplication } from '../src/application.ts'
 
 const browser = { kind: 'browser' as const, id: 'test-operator', projectIds: null, permissions: null }
 
@@ -56,12 +56,12 @@ class FakeAcp implements DshAcpExecutor {
 }
 
 test('ACP text split across events cannot persist an environment credential in logs or delivery', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-server-redaction-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-server-redaction-'))
   const projectRoot = join(root, 'project')
   await mkdir(projectRoot)
   const secret = 'synthetic-secret-123456789'
-  process.env.LACHESIS_TEST_SECRET_KEY = secret
-  const app = await LachesisApplication.open(join(root, 'data'), new FakeAcp(
+  process.env.ALLMIND_TEST_SECRET_KEY = secret
+  const app = await AllmindApplication.open(join(root, 'data'), new FakeAcp(
     () => 'result.txt', [`Report: ${secret.slice(0, 10)}`, `${secret.slice(10)} done.`],
   ))
   const invoke = (operation: string, input: Record<string, unknown>, key: string | null = null) =>
@@ -90,18 +90,18 @@ test('ACP text split across events cannot persist an environment credential in l
     assert.equal(JSON.stringify(detail).includes(secret), false)
   } finally {
     await app.close()
-    delete process.env.LACHESIS_TEST_SECRET_KEY
+    delete process.env.ALLMIND_TEST_SECRET_KEY
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('Issue executes in an isolated directory, freezes, and never writes the project target', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-server-workflow-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-server-workflow-'))
   const projectRoot = join(root, 'project')
   await mkdir(projectRoot)
   await writeFile(join(projectRoot, 'original.txt'), 'untouched\n')
   const runtime = new FakeAcp()
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   const invoke = (operation: string, input: Record<string, unknown>, key: string | null = null) =>
     app.invoke(operation, input, { actor: browser, idempotencyKey: key })
   try {
@@ -141,7 +141,7 @@ test('Issue executes in an isolated directory, freezes, and never writes the pro
       expectedIssueVersion: accepted.version }, 'applied-1') as Issue
     assert.ok(marked.applied)
     assert.equal(marked.applied?.revision, null)
-    // Marking is only a record: Lachesis still never wrote the target.
+    // Marking is only a record: ALLMIND still never wrote the target.
     await assert.rejects(readFile(join(projectRoot, 'result.txt')))
   } finally {
     await app.close()
@@ -150,11 +150,11 @@ test('Issue executes in an isolated directory, freezes, and never writes the pro
 })
 
 test('rework uses the prior frozen delivery as the next Run starting point', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-server-rework-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-server-rework-'))
   const projectRoot = join(root, 'project')
   await mkdir(projectRoot)
   const worker = new FakeAcp((attempt) => attempt === 1 ? 'first.txt' : 'second.txt')
-  const app = await LachesisApplication.open(join(root, 'data'), worker)
+  const app = await AllmindApplication.open(join(root, 'data'), worker)
   const invoke = (operation: string, input: Record<string, unknown>, key: string | null = null) =>
     app.invoke(operation, input, { actor: browser, idempotencyKey: key })
   try {
@@ -192,15 +192,15 @@ test('rework uses the prior frozen delivery as the next Run starting point', asy
 })
 
 test('a read-only ticket fails on file changes and delivers a report without them', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-readonly-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-readonly-'))
   const projectRoot = join(root, 'project')
   await mkdir(projectRoot)
   await writeFile(join(projectRoot, 'original.txt'), 'untouched\n')
-  const invoke = (app: LachesisApplication) => (operation: string, input: Record<string, unknown>, key: string | null = null) =>
+  const invoke = (app: AllmindApplication) => (operation: string, input: Record<string, unknown>, key: string | null = null) =>
     app.invoke(operation, input, { actor: browser, idempotencyKey: key })
   let projectId = ''
   let profileId = ''
-  const makeIssue = async (app: LachesisApplication, title: string) => {
+  const makeIssue = async (app: AllmindApplication, title: string) => {
     if (projectId === '') {
       const project = await invoke(app)('project.create', { name: 'Fixture', kind: 'files', rootPath: projectRoot }) as Project
       const profile = await invoke(app)('profile.create', { name: 'Builder', avatarPresetId: 'default',
@@ -213,7 +213,7 @@ test('a read-only ticket fails on file changes and delivers a report without the
       acceptanceCriteria: [], dispatch: { mode: 'require', profileId },
       requesterRef: 'test', accessMode: 'read-only' }, `ro-${title}`) as Promise<Issue>
   }
-  const waitFor = async (app: LachesisApplication, issue: Issue, status: string) => {
+  const waitFor = async (app: AllmindApplication, issue: Issue, status: string) => {
     const deadline = Date.now() + 8_000
     for (;;) {
       const detail = app.domain.getIssueDetail(issue.id)
@@ -223,7 +223,7 @@ test('a read-only ticket fails on file changes and delivers a report without the
     }
   }
   const writer = new FakeAcp()
-  const app = await LachesisApplication.open(join(root, 'data'), writer)
+  const app = await AllmindApplication.open(join(root, 'data'), writer)
   try {
     const issue = await makeIssue(app, 'read-only-writer')
     const detail = await waitFor(app, issue, 'failed')
@@ -238,7 +238,7 @@ test('a read-only ticket fails on file changes and delivers a report without the
     await app.close()
   }
   const reader = new FakeAcp(() => 'result.txt', ['Findings: nothing to change'], false)
-  const app2 = await LachesisApplication.open(join(root, 'data'), reader)
+  const app2 = await AllmindApplication.open(join(root, 'data'), reader)
   try {
     const issue = await makeIssue(app2, 'read-only-reader')
     const detail = await waitFor(app2, issue, 'awaiting_review')

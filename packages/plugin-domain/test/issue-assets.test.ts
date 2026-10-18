@@ -21,6 +21,9 @@ test('V5 migration keeps existing issues with empty references and attachments',
   v4.exec('ALTER TABLE issues DROP COLUMN applied_revision')
   v4.exec('ALTER TABLE evaluations DROP COLUMN evaluator_ref')
   v4.exec('DROP TABLE issue_attachments')
+  v4.exec('ALTER TABLE projects DROP COLUMN version')
+  v4.exec('ALTER TABLE projects DROP COLUMN archived_at')
+  v4.exec('ALTER TABLE profiles DROP COLUMN version')
   v4.prepare('DELETE FROM schema_migrations WHERE version >= ?').run(5)
   v4.close()
 

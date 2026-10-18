@@ -1,6 +1,6 @@
-# Lachesis Phase 1 Refactor: DSH Integration & 插件化架构
+# ALLMIND Phase 1 Refactor: DSH Integration & 插件化架构
 
-**目标**: 将 Lachesis 改造成 DSH 风格的 Cordis 插件架构，集成 DSH 的进程管理和沙箱能力
+**目标**: 将 ALLMIND 改造成 DSH 风格的 Cordis 插件架构，集成 DSH 的进程管理和沙箱能力
 
 **设计日期**: 2026-10-02  
 **状态**: 设计完成，待实施
@@ -27,11 +27,11 @@
 
 **现状**:
 - dsh 内置权限审批（弹窗问用户）
-- Lachesis 场景不适用（批量工单无人盯着）
+- ALLMIND 场景不适用（批量工单无人盯着）
 
 **目标**:
 - 工单创建时声明权限边界 (`ownedPaths` / `readOnlyPaths` / ...)
-- Lachesis 沙箱在 OS 级强制
+- ALLMIND 沙箱在 OS 级强制
 - harness 进程违规 = 立即终止，记录到 Run
 
 ---
@@ -167,21 +167,21 @@ apps/
 ```yaml
 # packages/base/cordis.patch.yml
 
-- name: "@lachesis/plugin-domain"
+- name: "@allmind/plugin-domain"
   config:
-    databasePath: ".lachesis/state.db"
+    databasePath: ".allmind/state.db"
     busyTimeoutMs: 5000
 
-- name: "@lachesis/plugin-workspace"
+- name: "@allmind/plugin-workspace"
   config:
-    storeRoot: ".lachesis/artifacts"
+    storeRoot: ".allmind/artifacts"
     enableSandbox: true  # Phase 1 默认开启
 
-- name: "@lachesis/plugin-runtime-dsh"
+- name: "@allmind/plugin-runtime-dsh"
   config:
     version: "0.1.7-alpha.2"
 
-- name: "@lachesis/plugin-scheduler"
+- name: "@allmind/plugin-scheduler"
   config:
     tickIntervalMs: 1000
 ```
@@ -415,7 +415,7 @@ export class RunSupervisor {
 
 ### 8.3 为什么禁用 harness 内置审批？
 
-Lachesis 是批量工单系统，用户不可能盯着每个 Run 审批权限。
+ALLMIND 是批量工单系统，用户不可能盯着每个 Run 审批权限。
 前置授权 + 自动拦截是唯一可行方案。
 
 ---

@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { access, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
-import type { StorageReservation, StorageReservationBackend } from '@lachesis/contracts'
+import type { StorageReservation, StorageReservationBackend } from '@allmind/contracts'
 import { Git } from '../src/git.ts'
 import { manifestSha256, sha256Bytes } from '../src/hash.ts'
 import { MemoryReservationBackend, WorkspaceError, assertSameDevice, futureReservationBytes, isInside } from '../src/index.ts'
@@ -13,7 +13,7 @@ import type { FileChange } from '../src/types.ts'
 import { commitAll, initGit, makeWorkspace, stopped, write } from './helpers.ts'
 
 test('production managed root includes database and home state without double-counting execution', async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-managed-root-')
+  const ctx = await makeWorkspace('allmind-p1-managed-root-')
   t.after(ctx.cleanup)
   const root = dirname(ctx.storeRoot)
   const before = await ctx.ws.ledger.observe()
@@ -27,7 +27,7 @@ test('production managed root includes database and home state without double-co
 })
 
 test('files: private copies share one baseline and survive cleanup', { timeout: 90_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-files-')
+  const ctx = await makeWorkspace('allmind-p1-files-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.js', 'base\n')
   await write(ctx.projectRoot, 'build.ts', 'export const n = 1\n')
@@ -106,7 +106,7 @@ test('files: private copies share one baseline and survive cleanup', { timeout: 
 })
 
 test('git: service metadata stays private and rework works after cleanup', { timeout: 120_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-git-')
+  const ctx = await makeWorkspace('allmind-p1-git-')
   t.after(ctx.cleanup)
   const git = await initGit(ctx.projectRoot)
   await write(ctx.projectRoot, '.gitignore', '*.log\n')
@@ -150,12 +150,12 @@ test('git: service metadata stays private and rework works after cleanup', { tim
   await assert.rejects(access(join(ctx.projectRoot, 'real.js')))
   assert.equal(await git.text(['worktree', 'list']), listed)
   assert.equal(await git.text(['config', '--local', '--list']), configBefore)
-  assert.notEqual((await git.run(['rev-parse', '--verify', 'refs/lachesis/deliveries/del-git'], { allowFailure: true })).code, 0)
+  assert.notEqual((await git.run(['rev-parse', '--verify', 'refs/allmind/deliveries/del-git'], { allowFailure: true })).code, 0)
   assert.notEqual((await git.run(['cat-file', '-e', `${frozen.gitCommit}^{commit}`], { allowFailure: true })).code, 0)
 })
 
 test('storage budget fails closed and preserves an unconfirmed run', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-budget-')
+  const ctx = await makeWorkspace('allmind-p1-budget-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.js', 'keep\n')
   assert.throws(() => ctx.ws.setStoragePolicy({ minFreeBytes: -1 }),
@@ -207,7 +207,7 @@ test('storage budget fails closed and preserves an unconfirmed run', { timeout: 
 })
 
 test('dispose releases a reservation and a failing authority fails closed', { timeout: 30_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-owner-')
+  const ctx = await makeWorkspace('allmind-p1-owner-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.js', 'x\n')
   await ctx.ws.prepareRun({ runId: 'run-probe', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
@@ -237,7 +237,7 @@ test('dispose releases a reservation and a failing authority fails closed', { ti
 })
 
 test('legacy directory baselines stay readable and still rework', { timeout: 90_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-legacy-')
+  const ctx = await makeWorkspace('allmind-p1-legacy-')
   t.after(ctx.cleanup)
   const projectRoot = resolve(ctx.projectRoot)
   const baseline = join(ctx.storeRoot, 'runs', 'legacy-run', 'baseline')
@@ -314,7 +314,7 @@ test('future reservation is unused room after growth and is zero once artifact-r
 })
 
 test('held backend is reused and free capacity is not charged twice', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-account-')
+  const ctx = await makeWorkspace('allmind-p1-account-')
   t.after(ctx.cleanup)
   const payload = Buffer.alloc(2_000_000, 7)
   await write(ctx.projectRoot, 'blob.bin', payload)
@@ -362,32 +362,53 @@ test('held backend is reused and free capacity is not charged twice', { timeout:
   await assert.rejects(access(join(ctx.ws.executionRoot, 'run-deny')))
 })
 
-test('cleanup failure keeps the reservation', { timeout: 30_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-cleanup-')
-  t.after(ctx.cleanup)
+test('cleanup failure keeps the reservation', { timeout: 30_000, skip: process.platform !== 'win32' }, async (t) => {
+  const ctx = await makeWorkspace('allmind-p1-cleanup-')
+  let releaseLock: (() => Promise<void>) | undefined
+  t.after(async () => { await releaseLock?.(); await ctx.cleanup() })
   await write(ctx.projectRoot, 'app.js', 'x\n')
   const prepared = await ctx.ws.prepareRun({ runId: 'run-lock', kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+  // Merely setting a child cwd does not guarantee a Windows delete lock.
+  // Hold an exclusive file handle and wait for its ready receipt instead.
+  const locked = join(prepared.workspacePath, 'cleanup.lock').replaceAll("'", "''")
+  const script = `$lock = [System.IO.File]::Open('${locked}', 'OpenOrCreate', 'ReadWrite', 'None'); try { [Console]::Out.WriteLine('locked'); [Console]::Out.Flush(); [Console]::In.ReadLine() | Out-Null } finally { $lock.Dispose() }`
+  const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
     cwd: prepared.executionPath,
-    stdio: 'ignore',
+    stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
     shell: false,
   })
-  t.after(() => { child.kill('SIGTERM') })
-  await new Promise((resolvePromise) => child.once('spawn', resolvePromise))
+  const exited = new Promise<void>((resolvePromise) => {
+    child.once('exit', () => resolvePromise())
+    child.once('error', () => resolvePromise())
+  })
+  releaseLock = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+    await exited
+  }
+  await new Promise<void>((resolvePromise, reject) => {
+    let output = ''
+    child.once('error', reject)
+    child.once('exit', () => reject(new Error('Lock holder exited before publishing readiness')))
+    child.stdout.on('data', (data: Buffer) => {
+      output += data.toString()
+      if (output.includes('\n')) /^locked\r?\n/.test(output)
+        ? resolvePromise() : reject(new Error('Lock holder did not publish readiness'))
+    })
+  })
   await assert.rejects(() => ctx.ws.disposeRun('run-lock'),
     (error: unknown) => error instanceof WorkspaceError && error.code === 'storage_unavailable')
   assert.ok((await ctx.ws.ledger.listReservations()).some((row) => row.runId === 'run-lock'))
   await access(prepared.workspacePath)
-  child.kill('SIGTERM')
-  await new Promise((resolvePromise) => child.once('exit', resolvePromise))
+  await releaseLock()
   await ctx.ws.disposeRun('run-lock')
   assert.equal((await ctx.ws.ledger.listReservations()).some((row) => row.runId === 'run-lock'), false)
   await assert.rejects(access(prepared.workspacePath))
 })
 
 test('blob publication does not expose partial bytes and rejects a forgery', { timeout: 30_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-blob-')
+  const ctx = await makeWorkspace('allmind-p1-blob-')
   t.after(ctx.cleanup)
   const payload = Buffer.alloc(4 * 1024 * 1024, 9)
   const sha = sha256Bytes(payload)
@@ -424,7 +445,7 @@ test('blob publication does not expose partial bytes and rejects a forgery', { t
 })
 
 test('pinned git source omits secrets and does not delete them from the target', { timeout: 120_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-pin-')
+  const ctx = await makeWorkspace('allmind-p1-pin-')
   t.after(ctx.cleanup)
   const git = await initGit(ctx.projectRoot)
   await write(ctx.projectRoot, '.gitignore', 'node_modules/\n')
@@ -477,7 +498,7 @@ test('pinned git source omits secrets and does not delete them from the target',
   assert.equal(await readFile(join(ctx.projectRoot, 'secrets', 'id_ed25519'), 'utf8'), 'PRIVATE\n')
   assert.equal(await readFile(join(ctx.projectRoot, 'node_modules', 'pkg', 'index.js'), 'utf8'), 'ignored\n')
   assert.equal(await readFile(join(ctx.projectRoot, 'other.js'), 'utf8'), 'later\n')
-  assert.notEqual((await git.run(['rev-parse', '--verify', 'refs/lachesis/deliveries/del-pin'], { allowFailure: true })).code, 0)
+  assert.notEqual((await git.run(['rev-parse', '--verify', 'refs/allmind/deliveries/del-pin'], { allowFailure: true })).code, 0)
   assert.doesNotMatch(await git.text(['config', '--local', '--list']), /credential\.helper/)
   const service = new Git('git', ctx.ws.serviceGitDir(ctx.projectRoot))
   assert.equal((await service.run(['cat-file', '-e', `${first}^{commit}`])).code, 0)
@@ -494,7 +515,7 @@ test('drive or UNC split is rejected before the device check', () => {
 })
 
 test('small file estimate includes allocation and a tight budget does not prepare', { timeout: 30_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-tiny-')
+  const ctx = await makeWorkspace('allmind-p1-tiny-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'tiny.txt', 'x')
   const estimate = await ctx.ws.estimateRunReservation({ kind: 'files', projectRoot: ctx.projectRoot, targetBranch: null })
@@ -507,7 +528,7 @@ test('small file estimate includes allocation and a tight budget does not prepar
 })
 
 test('domain disk_capacity survives acquire and an underestimate rolls back', { timeout: 60_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-capacity-')
+  const ctx = await makeWorkspace('allmind-p1-capacity-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'tiny.txt', 'x')
   const denying: StorageReservationBackend = {
@@ -542,7 +563,7 @@ test('domain disk_capacity survives acquire and an underestimate rolls back', { 
 })
 
 test('dispose asks the reservation authority before deleting execution', { timeout: 30_000 }, async (t) => {
-  const ctx = await makeWorkspace('lachesis-p1-dispose-')
+  const ctx = await makeWorkspace('allmind-p1-dispose-')
   t.after(ctx.cleanup)
   await write(ctx.projectRoot, 'app.js', 'x\n')
   const authority = new MemoryReservationBackend()

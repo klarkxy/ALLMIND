@@ -61,8 +61,8 @@ test('boolean flags parse from a JSON schema', () => {
 test('discovery honors env overrides and the repo-root data dir', () => {
   const base = discover({}, '/repo')
   assert.equal(base.baseURL, 'http://127.0.0.1:47831')
-  assert.equal(base.dataDir, resolve('/repo', '.lachesis'))
-  const custom = discover({ LACHESIS_URL: 'http://127.0.0.1:9999', LACHESIS_DATA_DIR: '/elsewhere' }, '/repo')
+  assert.equal(base.dataDir, resolve('/repo', '.allmind'))
+  const custom = discover({ ALLMIND_URL: 'http://127.0.0.1:9999', ALLMIND_DATA_DIR: '/elsewhere' }, '/repo')
   assert.equal(custom.baseURL, 'http://127.0.0.1:9999')
   assert.equal(custom.dataDir, resolve('/elsewhere'))
 })
@@ -104,7 +104,7 @@ async function stubServer(handler: (body: string, headers: Record<string, string
 }
 
 async function dataDir(token: string): Promise<{ dir: string; cleanup: () => Promise<void> }> {
-  const dir = await mkdtemp(join(tmpdir(), 'lachesis-cli-'))
+  const dir = await mkdtemp(join(tmpdir(), 'allmind-cli-'))
   await writeFile(join(dir, 'agent-token'), token)
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) }
 }
@@ -113,7 +113,7 @@ test('the CLI posts the tool input with the discovered bearer and prints data', 
   const stub = await stubServer(() => ({ status: 200, body: { data: { done: false, timedOut: true } } }))
   const data = await dataDir('agent-secret')
   try {
-    const result = await run(['check', 'issue-1'], { LACHESIS_URL: stub.url, LACHESIS_DATA_DIR: data.dir })
+    const result = await run(['check', 'issue-1'], { ALLMIND_URL: stub.url, ALLMIND_DATA_DIR: data.dir })
     assert.equal(result.code, 0, result.stderr)
     assert.deepEqual(JSON.parse(result.stdout), { done: false, timedOut: true })
     assert.equal(stub.seen.length, 1)
@@ -129,17 +129,38 @@ test('the CLI posts the tool input with the discovered bearer and prints data', 
 test('an unreachable service exits 3 naming the URL', { timeout: 15_000 }, async () => {
   const data = await dataDir('agent-secret')
   try {
-    const result = await run(['check', 'issue-1'], { LACHESIS_URL: 'http://127.0.0.1:1', LACHESIS_DATA_DIR: data.dir })
+    const result = await run(['check', 'issue-1'], { ALLMIND_URL: 'http://127.0.0.1:1', ALLMIND_DATA_DIR: data.dir })
     assert.equal(result.code, 3)
     assert.match(result.stderr, /127\.0\.0\.1:1/)
     assert.match(result.stderr, /pnpm start/)
   } finally { await data.cleanup() }
 })
 
-test('a missing agent token exits 3 naming the data dir', { timeout: 15_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'lachesis-cli-empty-'))
+test('mutation request IDs are emitted before a response and accepted for replay', { timeout: 20_000 }, async () => {
+  const data = await dataDir('agent-secret')
+  const stub = await stubServer(() => ({ status: 200, body: { data: { commentId: 'comment-1' } } }))
   try {
-    const result = await run(['check', 'issue-1'], { LACHESIS_URL: 'http://127.0.0.1:1', LACHESIS_DATA_DIR: dir })
+    const lost = await run(['send', 'issue-1', '--text', 'hello'], { ALLMIND_URL: 'http://127.0.0.1:1', ALLMIND_DATA_DIR: data.dir })
+    assert.equal(lost.code, 3)
+    const requestId = JSON.parse(lost.stderr.split('\n')[0]!).requestId as string
+    assert.match(requestId, /^[0-9a-f-]{36}$/)
+    const replay = await run(['send', 'issue-1', '--text', 'hello', '--request-id', requestId], { ALLMIND_URL: stub.url, ALLMIND_DATA_DIR: data.dir })
+    assert.equal(replay.code, 0, replay.stderr)
+    assert.equal(JSON.parse(stub.seen[0]!.body).requestId, requestId)
+    const rating = await run(['evaluate', 'issue-1', '--score', '5'], { ALLMIND_URL: stub.url, ALLMIND_DATA_DIR: data.dir })
+    assert.equal(rating.code, 0, rating.stderr)
+    assert.equal(JSON.parse(rating.stderr.trim()).requestId, JSON.parse(stub.seen[1]!.body).requestId)
+  } finally {
+    stub.server.closeAllConnections()
+    await new Promise<void>((resolve) => stub.server.close(() => resolve()))
+    await data.cleanup()
+  }
+})
+
+test('a missing agent token exits 3 naming the data dir', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'allmind-cli-empty-'))
+  try {
+    const result = await run(['check', 'issue-1'], { ALLMIND_URL: 'http://127.0.0.1:1', ALLMIND_DATA_DIR: dir })
     assert.equal(result.code, 3)
     assert.match(result.stderr, /agent-token/)
   } finally { await rm(dir, { recursive: true, force: true }) }
@@ -149,7 +170,7 @@ test('an API error exits 1 with the error object on stderr', { timeout: 15_000 }
   const stub = await stubServer(() => ({ status: 409, body: { error: { code: 'no_delivery', message: 'No delivery yet' } } }))
   const data = await dataDir('agent-secret')
   try {
-    const result = await run(['check', 'issue-1'], { LACHESIS_URL: stub.url, LACHESIS_DATA_DIR: data.dir })
+    const result = await run(['check', 'issue-1'], { ALLMIND_URL: stub.url, ALLMIND_DATA_DIR: data.dir })
     assert.equal(result.code, 1)
     assert.deepEqual(JSON.parse(result.stderr), { error: { code: 'no_delivery', message: 'No delivery yet' } })
   } finally {
@@ -159,12 +180,12 @@ test('an API error exits 1 with the error object on stderr', { timeout: 15_000 }
   }
 })
 
-test('lachesis mcp forwards one JSON-RPC line to the /mcp endpoint', { timeout: 15_000 }, async () => {
+test('allmind mcp forwards one JSON-RPC line to the /mcp endpoint', { timeout: 15_000 }, async () => {
   const request = { jsonrpc: '2.0', id: 1, method: 'ping' }
   const stub = await stubServer((body) => ({ status: 200, body, contentType: 'application/json' }))
   const data = await dataDir('agent-secret')
   try {
-    const result = await run(['mcp'], { LACHESIS_URL: stub.url, LACHESIS_DATA_DIR: data.dir }, `${JSON.stringify(request)}\n`)
+    const result = await run(['mcp'], { ALLMIND_URL: stub.url, ALLMIND_DATA_DIR: data.dir }, `${JSON.stringify(request)}\n`)
     assert.equal(result.code, 0, result.stderr)
     assert.deepEqual(JSON.parse(result.stdout.trim()), request)
     assert.equal(stub.seen[0]!.headers.authorization, 'Bearer agent-secret')

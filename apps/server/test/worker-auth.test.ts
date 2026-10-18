@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { AuthStore } from '../src/auth.ts'
 
 test('worker credentials are read-only, project-scoped, revocable and never persisted', () => {
-  const root = mkdtempSync(join(tmpdir(), 'lachesis-worker-auth-'))
+  const root = mkdtempSync(join(tmpdir(), 'allmind-worker-auth-'))
   try {
     const auth = new AuthStore(root)
     const access = auth.createWorkerToken('project-a', 'run-1')

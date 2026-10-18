@@ -55,7 +55,7 @@ function nativeSandbox(layout: { box: string; tmp: string }, extra: Record<strin
 }
 
 test('native-tools refuses full isolation and a custom command before readiness or spawn', async (t) => {
-  const layout = await makeBoxLayout('lachesis-native-refuse-')
+  const layout = await makeBoxLayout('allmind-native-refuse-')
   t.after(layout.cleanup)
   const runtime = new DshAcpRuntime({ bindProcessExit: false })
   t.after(() => runtime.closeAll())
@@ -140,7 +140,7 @@ test('native-tools refuses full isolation and a custom command before readiness 
 })
 
 test('a custom command is trusted transport and spawns unwrapped without a mode pin', async (t) => {
-  const layout = await makeBoxLayout('lachesis-trusted-facts-')
+  const layout = await makeBoxLayout('allmind-trusted-facts-')
   t.after(layout.cleanup)
   let spawns = 0
   const command = fixtureCommand()
@@ -174,7 +174,7 @@ test('a custom command is trusted transport and spawns unwrapped without a mode 
 })
 
 test('native-tools cache identity defaults to the native-tools boundary and keeps the config digest', async (t) => {
-  const layout = await makeBoxLayout('lachesis-native-cache-')
+  const layout = await makeBoxLayout('allmind-native-cache-')
   t.after(layout.cleanup)
   const implicit = {
     workspaceRoot: layout.box,
@@ -197,7 +197,7 @@ test('native-tools cache identity defaults to the native-tools boundary and keep
 })
 
 test('native-tools readiness uses the session cwd as the tool root and pins permission mode', async (t) => {
-  const layout = await makeBoxLayout('lachesis-native-ready-')
+  const layout = await makeBoxLayout('allmind-native-ready-')
   t.after(layout.cleanup)
   const prototype = process.platform === 'win32' ? SandboxPwshExecutor.prototype : SandboxBashExecutor.prototype
   let seen: {
@@ -210,7 +210,7 @@ test('native-tools readiness uses the session cwd as the tool root and pins perm
     sandboxPolicy?: { mode?: string; workspaceRoot?: string }
   }) => {
     seen ??= request
-    const name = request.command.match(/\.lachesis-readiness-([a-f0-9-]+)\.txt/)
+    const name = request.command.match(/\.allmind-readiness-([a-f0-9-]+)\.txt/)
     assert.ok(name)
     const path = join(layout.cwd, name[0])
     const marker = name[1]
@@ -241,7 +241,7 @@ test('native-tools readiness uses the session cwd as the tool root and pins perm
 })
 
 test('native-tools spawns the pinned command unwrapped under the native Job', { timeout: 25_000 }, async (t) => {
-  const layout = await makeBoxLayout('lachesis-native-job-')
+  const layout = await makeBoxLayout('allmind-native-job-')
   t.after(layout.cleanup)
   const parentFile = join(layout.cwd, 'job-parent.pid')
   const childFile = join(layout.cwd, 'job-child.pid')
@@ -252,9 +252,9 @@ test('native-tools spawns the pinned command unwrapped under the native Job', { 
   const sleeper = [
     "const { spawn } = require('node:child_process');",
     "const fs = require('node:fs');",
-    "fs.writeFileSync(process.env.LACHESIS_JOB_PARENT, String(process.pid));",
+    "fs.writeFileSync(process.env.ALLMIND_JOB_PARENT, String(process.pid));",
     "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });",
-    "fs.writeFileSync(process.env.LACHESIS_JOB_CHILD, String(child.pid || 0));",
+    "fs.writeFileSync(process.env.ALLMIND_JOB_CHILD, String(child.pid || 0));",
     'setInterval(() => {}, 1000);',
   ].join(' ')
   const run = new AcpRun({
@@ -282,8 +282,8 @@ test('native-tools spawns the pinned command unwrapped under the native Job', { 
           argv: [process.execPath, '-e', sleeper],
           env: {
             ...spec.env,
-            LACHESIS_JOB_PARENT: parentFile,
-            LACHESIS_JOB_CHILD: childFile,
+            ALLMIND_JOB_PARENT: parentFile,
+            ALLMIND_JOB_CHILD: childFile,
           },
         })
       },

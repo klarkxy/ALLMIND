@@ -1,4 +1,4 @@
-/** Public Lachesis API contract. IDs are opaque and server generated. */
+/** Public ALLMIND API contract. IDs are opaque and server generated. */
 export { HARNESSES, getHarness, DEFAULT_HARNESS_ID, CLI_ADAPTER_VERSION } from './harnesses.ts'
 export type { HarnessDefinition, ProfileCapabilities } from './harnesses.ts'
 export type Id = string
@@ -110,6 +110,10 @@ export interface Project {
   rootPath: string
   targetBranch: string | null
   verificationCommand: string | null
+  /** Row version: CAS guard for edits, bumped on every successful update. */
+  version: number
+  /** Set while archived: no new issues, no dispatch. History is untouched. */
+  archivedAt: ISODate | null
   createdAt: ISODate
 }
 
@@ -125,7 +129,10 @@ export interface Profile {
   providerRef: string
   modelId: string
   reasoningEffort: string | null
+  /** Config revision; bumps only when the execution configuration changes. */
   revision: number
+  /** Row version: CAS guard for edits, bumped on every successful update. */
+  version: number
   disabled: boolean
   createdAt: ISODate
 }
@@ -183,7 +190,7 @@ export interface Issue {
   isolationRequirement?: 'trusted-host' | 'full'
   /** Canonical read-only paths the worker may consult outside the workspace. */
   references?: string[]
-  /** Copies materialized under the workspace .lachesis-refs/ directory. */
+  /** Copies materialized under the workspace .allmind-refs/ directory. */
   attachments?: IssueAttachmentMeta[]
   requesterRef: string
   clientRequestId: string | null
@@ -275,6 +282,84 @@ export interface IssueEvent {
   createdAt: ISODate
 }
 
+/** One normalized permission-request path with its ticket-scope classification. */
+export interface PermissionContextPath {
+  raw: string
+  /** 'locations' | 'rawInput.<key>' | 'rawInput.<key>[i]' | 'rawInput.<key>[i].<key>' */
+  source: string
+  resolved: string
+  /** '/'-separated path relative to the canonical workspace root; null outside. */
+  relative: string | null
+  scope: 'owned' | 'outside_owned' | 'read_only' | 'unrestricted' | 'outside_workspace' | 'run_tmp'
+}
+
+/**
+ * Everything the main agent needs to answer an escalated permission request
+ * without digging through raw transcript events.
+ */
+export interface PermissionContext {
+  type: 'permission'
+  issueId: Id
+  runId: Id
+  sessionId: string | null
+  requestId: string
+  toolCallId: string
+  toolKind: string | null
+  toolKindSource: 'client' | 'inferred' | 'unknown'
+  /** Redacted request title; the tool's display name when the client sent one. */
+  toolName: string | null
+  /** Canonical run workspace root. */
+  workingDirectory: string
+  paths: PermissionContextPath[]
+  pathStatus: 'resolved' | 'missing' | 'conflicting' | 'not_applicable'
+  pathReason: string | null
+  /** Redacted command text for execute requests, capped at 2000 chars. */
+  command: string | null
+  /** Content payload summary for write requests; preview is redacted, ≤400 chars. */
+  writeSummary: { bytes: number | null; preview: string | null } | null
+  ticketScope: {
+    ownedPaths: string[]
+    readOnlyPaths: string[]
+    accessMode: AccessMode
+    attendance: AttendanceMode
+  }
+  rule: { decision: 'escalate'; reason: string }
+  options: Array<{ optionId: string; name: string; kind: string }>
+  createdAt: ISODate
+  expiresAt: ISODate
+}
+
+/** One run folded into the compact agent status views. */
+export interface RunSummary {
+  runId: Id
+  attempt: number
+  status: RunStatus
+  profileId: Id
+  profileRevision: number
+  harnessId: string
+  /** What the profile asked for; '' modelId means the client picks its default. */
+  requested: { modelId: string; reasoningEffort: string | null }
+  /** What the client reported back via run.route; not the provider's backend. */
+  actual: {
+    modelId: string
+    wireValue: string
+    reasoningEffort: string | null
+    source: 'client_route'
+  } | null
+  executable: {
+    path: string | null
+    version: string | null
+    versionSource: 'inspected' | 'cache' | 'process_facts' | null
+  } | null
+  sessionId: string | null
+  startedAt: ISODate | null
+  endedAt: ISODate | null
+  lastEventAt: ISODate | null
+  exit: { confirmed: boolean | null }
+  /** Usage is never fabricated; kept null until providers report it. */
+  usage: null
+}
+
 export interface Page<T> {
   items: T[]
   nextCursor: string | null
@@ -334,6 +419,42 @@ export interface CreateProjectInput {
   verificationCommand?: string
 }
 
+/** PATCH body for an existing project; `kind` can never change. */
+export interface UpdateProjectInput {
+  expectedVersion: number
+  name?: string
+  rootPath?: string
+  targetBranch?: string | null
+  verificationCommand?: string | null
+}
+
+export type ProjectTargetProblemCode = 'path_not_absolute' | 'path_missing' | 'not_directory'
+  | 'data_dir_overlap' | 'target_overlap' | 'not_git_repository' | 'target_branch_missing' | 'branch_name_invalid'
+
+export interface ProjectTargetProblem {
+  code: ProjectTargetProblemCode
+  message: string
+}
+
+export interface ProjectTargetGitInspection {
+  isRepository: boolean
+  currentBranch: string | null
+  branches: string[]
+  targetBranchExists: boolean | null
+}
+
+/** Read-only verdict for a candidate project target; create/update reject the first problem. */
+export interface ProjectTargetInspection {
+  ok: boolean
+  rootPath: string
+  exists: boolean
+  isDirectory: boolean
+  git: ProjectTargetGitInspection | null
+  overlaps: Array<{ projectId: Id; name: string; rootPath: string }>
+  dataDirOverlap: boolean
+  problems: ProjectTargetProblem[]
+}
+
 export interface SchedulerSettings {
   version: number
   globalMaxActive: number
@@ -357,7 +478,7 @@ export interface ProjectDispatchState {
 }
 
 export type DispatchReason = 'ready' | 'dependency' | 'paused' | 'environment' | 'global_capacity'
-  | 'storage_capacity'
+  | 'storage_capacity' | 'archived'
   | 'profile_capacity' | 'provider_capacity' | 'profile_unavailable' | 'scope_busy'
   | 'running' | 'needs_input' | 'review' | 'awaiting_applied' | 'complete' | 'failed' | 'cancelled' | 'recovery'
 

@@ -44,10 +44,10 @@ function sanitizedEnv(tool: GitTool, extra?: NodeJS.ProcessEnv): NodeJS.ProcessE
   env.GIT_TERMINAL_PROMPT = '0'
   env.GIT_OPTIONAL_LOCKS = '0'
   env.GCM_INTERACTIVE = 'never'
-  env.GIT_AUTHOR_NAME = 'Lachesis'
-  env.GIT_AUTHOR_EMAIL = 'workspace@lachesis.local'
-  env.GIT_COMMITTER_NAME = 'Lachesis'
-  env.GIT_COMMITTER_EMAIL = 'workspace@lachesis.local'
+  env.GIT_AUTHOR_NAME = 'ALLMIND'
+  env.GIT_AUTHOR_EMAIL = 'workspace@allmind.local'
+  env.GIT_COMMITTER_NAME = 'ALLMIND'
+  env.GIT_COMMITTER_EMAIL = 'workspace@allmind.local'
   env.LC_ALL = 'C'
   // Caller env wins, including GIT_INDEX_FILE for a service-side index.
   return { ...env, ...extra }
@@ -321,7 +321,7 @@ export async function commitDeliveryTree(
   }
   const tree = await gitText(tool, bare, ['write-tree'], { env })
   const commit = await gitText(tool, bare, [
-    'commit-tree', tree.text, '-p', parent, '-m', `lachesis-delivery ${deliveryId}`,
+    'commit-tree', tree.text, '-p', parent, '-m', `allmind-delivery ${deliveryId}`,
   ])
   await rm(indexPath, { force: true }).catch(() => undefined)
   return commit.text

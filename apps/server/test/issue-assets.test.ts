@@ -4,17 +4,17 @@ import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { test } from 'node:test'
-import type { Issue, Profile, Project } from '@lachesis/contracts'
-import type { DshAcpExecutor, PermissionAnswer, RunEvent, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
+import type { Issue, Profile, Project } from '@allmind/contracts'
+import type { DshAcpExecutor, PermissionAnswer, RunEvent, RunHandle, RunSpec } from '@allmind/plugin-runtime-dsh'
 import { AgentTools } from '../src/agent.ts'
-import { LachesisApplication } from '../src/application.ts'
+import { AllmindApplication } from '../src/application.ts'
 
 const browser = { kind: 'browser' as const, id: 'test-operator', projectIds: null, permissions: null }
 const agent = { kind: 'agent' as const, id: 'local-agent', projectIds: null, permissions: null }
 
 const code = (error: unknown) => (error as { code?: string }).code
 
-/** Records the prompt and what .lachesis-refs/ contained when send() ran. */
+/** Records the prompt and what .allmind-refs/ contained when send() ran. */
 class RefsWorker implements DshAcpExecutor {
   readonly prompts: string[] = []
   readonly specs: RunSpec[] = []
@@ -34,7 +34,7 @@ class RefsWorker implements DshAcpExecutor {
       events: (async function* () { /* no events */ })(),
       async send(prompt: string) {
         prompts.push(prompt)
-        const refs = join(spec.cwd, '.lachesis-refs')
+        const refs = join(spec.cwd, '.allmind-refs')
         refsAtSend.push(await readdir(refs).catch(() => []))
         if (writeIntoRefs) await writeFile(join(refs, 'worker-wrote.txt'), 'edited by worker\n')
         await writeFile(join(spec.cwd, 'result.txt'), 'done\n')
@@ -82,11 +82,11 @@ class PermissionWorker implements DshAcpExecutor {
 }
 
 async function setup(runtime: DshAcpExecutor, projectFiles?: (root: string) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-assets-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-assets-'))
   const target = join(root, 'target')
   await mkdir(target)
   if (projectFiles) await projectFiles(target)
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   const tools = new AgentTools(app)
   const invoke = (operation: string, input: Record<string, unknown>, key: string | null = null) =>
     app.invoke(operation, input, { actor: browser, idempotencyKey: key })
@@ -131,7 +131,7 @@ test('references overlapping the data root or a filesystem root are invalid_refe
   const s = await setup(new RefsWorker())
   try {
     assert.equal(await s.createIssue({ references: [s.app.dataRoot] }).then(() => null, code), 'invalid_reference')
-    const inside = join(s.app.dataRoot, 'lachesis.sqlite')
+    const inside = join(s.app.dataRoot, 'allmind.sqlite')
     assert.equal(await s.createIssue({ references: [inside] }).then(() => null, code), 'invalid_reference')
     assert.equal(await s.createIssue({ references: [parse(s.root).root] }).then(() => null, code), 'invalid_reference')
     assert.equal(await s.createIssue({ references: [join(s.root, 'missing')] }).then(() => null, code), 'invalid_reference')
@@ -183,7 +183,7 @@ test('invalid attachment names and payload shapes are invalid_attachment', async
       [{ name: 'huge.txt', content: 'x'.repeat(1_048_577) }],
       [{ name: '.context/access.json', content: 'reserved' }],
       [{ name: '.CONTEXT/nested/file.txt', content: 'reserved on Windows too' }],
-      [{ name: 'inside-data.txt', sourcePath: join(s.app.dataRoot, 'lachesis.sqlite') }],
+      [{ name: 'inside-data.txt', sourcePath: join(s.app.dataRoot, 'allmind.sqlite') }],
     ]
     for (const attachments of cases) {
       assert.equal(await s.createIssue({ attachments }).then(() => null, code),
@@ -196,7 +196,7 @@ test('invalid attachment names and payload shapes are invalid_attachment', async
   } finally { await s.close() }
 })
 
-test('attachments materialize under .lachesis-refs and the prompt names references and attachments', { timeout: 30_000 }, async () => {
+test('attachments materialize under .allmind-refs and the prompt names references and attachments', { timeout: 30_000 }, async () => {
   const worker = new RefsWorker()
   const s = await setup(worker)
   try {
@@ -213,17 +213,17 @@ test('attachments materialize under .lachesis-refs and the prompt names referenc
     })
     await s.waitFor(() => s.app.domain.getIssue(issue.id).status === 'awaiting_review', 'review')
     const cwd = worker.specs[0]!.cwd
-    assert.equal(await readFile(join(cwd, '.lachesis-refs', 'nested', 'notes.md'), 'utf8'), 'note body')
-    assert.equal(await readFile(join(cwd, '.lachesis-refs', 'spec.txt'), 'utf8'), 'spec body')
+    assert.equal(await readFile(join(cwd, '.allmind-refs', 'nested', 'notes.md'), 'utf8'), 'note body')
+    assert.equal(await readFile(join(cwd, '.allmind-refs', 'spec.txt'), 'utf8'), 'spec body')
     const prompt = worker.prompts[0]!
     assert.match(prompt, /Read-only reference paths \(read as needed; never modify\):/)
     assert.ok(prompt.includes(reference), 'prompt contains the canonical reference path')
-    assert.match(prompt, /Attachments are copies under \.lachesis-refs\/ in the workspace and are not part of the delivery:/)
+    assert.match(prompt, /Attachments are copies under \.allmind-refs\/ in the workspace and are not part of the delivery:/)
     assert.ok(prompt.includes('nested/notes.md') && prompt.includes('spec.txt'))
   } finally { await s.close() }
 })
 
-test('worker writes into .lachesis-refs never enter the delivery, and a rework re-materializes attachments', { timeout: 40_000 }, async () => {
+test('worker writes into .allmind-refs never enter the delivery, and a rework re-materializes attachments', { timeout: 40_000 }, async () => {
   const worker = new RefsWorker(true)
   const s = await setup(worker)
   try {
@@ -232,8 +232,8 @@ test('worker writes into .lachesis-refs never enter the delivery, and a rework r
     await s.waitFor(() => s.app.domain.getIssue(issue.id).status === 'awaiting_review', 'review')
     const first = s.app.domain.getIssueDetail(issue.id)
     assert.deepEqual(worker.refsAtSend[0], ['.context', 'notes.md'])
-    assert.ok(first.deliveries[0]!.files.every((file) => !file.path.startsWith('.lachesis-refs')),
-      'no .lachesis-refs path may appear in the delivery manifest')
+    assert.ok(first.deliveries[0]!.files.every((file) => !file.path.startsWith('.allmind-refs')),
+      'no .allmind-refs path may appear in the delivery manifest')
     // A rework run re-materializes the same attachments from stored bytes.
     const reworked = await s.invoke('issue.rework', { issueId: issue.id, deliveryId: first.deliveries[0]!.id,
       instructions: 'Try again', expectedIssueVersion: first.issue.version }, randomUUID()) as Issue
@@ -242,25 +242,25 @@ test('worker writes into .lachesis-refs never enter the delivery, and a rework r
       && s.app.domain.getIssue(issue.id).status === 'awaiting_review', 'rework review')
     assert.deepEqual(worker.refsAtSend[1], ['.context', 'notes.md'], 'rework run sees a fresh handoff and the attachment again')
     const second = s.app.domain.getIssueDetail(issue.id)
-    assert.ok(second.deliveries[1]!.files.every((file) => !file.path.startsWith('.lachesis-refs')))
+    assert.ok(second.deliveries[1]!.files.every((file) => !file.path.startsWith('.allmind-refs')))
   } finally { await s.close() }
 })
 
-test('a project that already contains .lachesis-refs still runs; the reserved dir shows attachments and generated context', { timeout: 40_000 }, async () => {
+test('a project that already contains .allmind-refs still runs; the reserved dir shows attachments and generated context', { timeout: 40_000 }, async () => {
   const worker = new RefsWorker()
   const s = await setup(worker, async (target) => {
-    await mkdir(join(target, '.lachesis-refs'), { recursive: true })
-    await writeFile(join(target, '.lachesis-refs', 'planted.txt'), 'project content\n')
+    await mkdir(join(target, '.allmind-refs'), { recursive: true })
+    await writeFile(join(target, '.allmind-refs', 'planted.txt'), 'project content\n')
   })
   try {
     s.app.start()
     // With attachments the worker sees only the stored copies — the project's
-    // own .lachesis-refs content never enters the prepared workspace.
+    // own .allmind-refs content never enters the prepared workspace.
     const withAttachments = await s.createIssue({ attachments: [{ name: 'notes.md', content: 'x' }] })
     await s.waitFor(() => s.app.domain.getIssue(withAttachments.id).status === 'awaiting_review', 'review')
     assert.deepEqual(worker.refsAtSend[0], ['.context', 'notes.md'])
     const first = s.app.domain.getIssueDetail(withAttachments.id)
-    assert.ok(first.deliveries[0]!.files.every((file) => !file.path.startsWith('.lachesis-refs')))
+    assert.ok(first.deliveries[0]!.files.every((file) => !file.path.startsWith('.allmind-refs')))
     // Without attachments the run is unaffected entirely.
     const plain = await s.createIssue({})
     await s.waitFor(() => s.app.domain.getIssue(plain.id).status === 'awaiting_review', 'plain review')
@@ -291,7 +291,7 @@ test('a read on a reference path is answered allow_once without a question', { t
 })
 
 test('a read on a non-reference outside path is denied', { timeout: 30_000 }, async () => {
-  const outside = await mkdtemp(join(tmpdir(), 'lachesis-outside-'))
+  const outside = await mkdtemp(join(tmpdir(), 'allmind-outside-'))
   try {
     const other = join(outside, 'other.txt')
     await writeFile(other, 'other\n')

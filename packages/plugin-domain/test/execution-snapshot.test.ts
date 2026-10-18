@@ -18,7 +18,7 @@ test('claim freezes full configuration and input binds once independently of lat
   assert.equal(snapshot.accessMode, 'read-only')
   assert.equal(snapshot.config.modelId, 'v3')
   assert.equal(snapshot.boundaryMode, 'native-tools')
-  domain.updateProfile(operator, profile.id, { modelId: 'new-model' }, profile.revision)
+  domain.updateProfile(operator, profile.id, { modelId: 'new-model' }, { revision: profile.revision })
   assert.deepEqual(domain.getRun(claim.run.id).run.executionSnapshot, snapshot)
   const binding = { executionSnapshotDigest: sha256Json(snapshot), baseRef: 'files:baseline',
     materializedDigest: 'a'.repeat(64), captureGuarantee: 'captured-bytes' as const, boundAt: new Date().toISOString() }
@@ -83,7 +83,7 @@ test('DSH snapshots freeze native-tools and boundaryMode cannot be reintroduced'
   assert.equal(claim.run.executionSnapshot!.boundaryMode, 'native-tools')
   assert.equal(claim.run.executionSnapshot!.accessMode, 'read-only')
   assert.throws(
-    () => domain.updateProfile(operator, profile.id, { configJson: JSON.stringify({ boundaryMode: 'native-tools' }) }, profile.revision),
+    () => domain.updateProfile(operator, profile.id, { configJson: JSON.stringify({ boundaryMode: 'native-tools' }) }, { revision: profile.revision }),
     /configuration field/,
   )
   assert.equal(domain.getRun(claim.run.id).run.executionSnapshot!.boundaryMode, 'native-tools')

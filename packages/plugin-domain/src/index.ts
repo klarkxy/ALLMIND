@@ -1,7 +1,7 @@
 export { DomainError, ErrorCode, isDomainError } from './errors.ts'
 export { DataRootLease } from './instance.ts'
 export { DomainService, hasDependencyCycle } from './service.ts'
-export { LachesisDomain, closeDataRoot, type Config as LachesisDomainConfig } from './plugin.ts'
+export { AllmindDomain, closeDataRoot, type Config as AllmindDomainConfig } from './plugin.ts'
 export type {
   Actor,
   ActorKind,

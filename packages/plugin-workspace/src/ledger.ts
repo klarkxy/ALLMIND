@@ -6,7 +6,7 @@ import type {
   StorageReservation,
   StorageReservationBackend,
   StorageStatus,
-} from '@lachesis/contracts'
+} from '@allmind/contracts'
 import { WorkspaceError } from './errors.ts'
 import { isInside } from './paths.ts'
 

@@ -4,11 +4,11 @@ import z from '@deepseek-ai/schemastery'
 import { DataRootLease } from './instance.ts'
 import { DomainService } from './service.ts'
 
-/** Where the persistence layer keeps the Lachesis state database. */
+/** Where the persistence layer keeps the ALLMIND state database. */
 export interface Config {
   /** Absolute data directory; the database and the lease both live under it. */
   dataRoot: string
-  /** Database file. Defaults to `<dataRoot>/lachesis.sqlite`. */
+  /** Database file. Defaults to `<dataRoot>/allmind.sqlite`. */
   databasePath?: string
   /** SQLite busy timeout in milliseconds. */
   busyTimeoutMs?: number
@@ -16,10 +16,10 @@ export interface Config {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** The persistent domain service, provided by `@lachesis/plugin-domain`. */
-    'lachesis.domain': DomainService
+    /** The persistent domain service, provided by `@allmind/plugin-domain`. */
+    'allmind.domain': DomainService
     /** The process-lifetime claim on the data directory. */
-    'lachesis.dataRoot': DataRootLease
+    'allmind.dataRoot': DataRootLease
   }
 }
 
@@ -38,7 +38,7 @@ export async function closeDataRoot(domain: DomainService | null, lease: DataRoo
  * held when a shutdown could not confirm that every worker process range
  * exited, so no second service can recover the database underneath it.
  */
-export class LachesisDomain extends Service {
+export class AllmindDomain extends Service {
   static inject: string[] = []
   static Config: z<Config> = z.object({
     dataRoot: z.string().required(),
@@ -51,7 +51,7 @@ export class LachesisDomain extends Service {
   private domain: DomainService | null = null
 
   constructor(ctx: Context, config: Config) {
-    super(ctx, 'lachesisDomain')
+    super(ctx, 'allmindDomain')
     this.config = config
   }
 
@@ -62,7 +62,7 @@ export class LachesisDomain extends Service {
       domain = DomainService.open({
         databasePath: this.config.databasePath
           ? (isAbsolute(this.config.databasePath) ? this.config.databasePath : resolve(this.config.databasePath))
-          : join(lease.dataRoot, 'lachesis.sqlite'),
+          : join(lease.dataRoot, 'allmind.sqlite'),
         busyTimeoutMs: this.config.busyTimeoutMs ?? 5000,
       })
     } catch (error) {
@@ -71,11 +71,11 @@ export class LachesisDomain extends Service {
     }
     this.lease = lease
     this.domain = domain
-    this.ctx.provide('lachesis.domain', domain)
-    this.ctx.provide('lachesis.dataRoot', lease)
-    this.ctx.effect(() => () => closeDataRoot(this.domain, this.lease), 'lachesis.domain.close')
+    this.ctx.provide('allmind.domain', domain)
+    this.ctx.provide('allmind.dataRoot', lease)
+    this.ctx.effect(() => () => closeDataRoot(this.domain, this.lease), 'allmind.domain.close')
   }
 }
 
-export default LachesisDomain
+export default AllmindDomain
 

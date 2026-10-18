@@ -3,10 +3,10 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { test } from 'node:test'
-import type { Issue, Profile, Project } from '@lachesis/contracts'
-import type { DshAcpExecutor, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
+import type { Issue, Profile, Project } from '@allmind/contracts'
+import type { DshAcpExecutor, RunHandle, RunSpec } from '@allmind/plugin-runtime-dsh'
 import { AgentTools, type AgentStatus } from '../src/agent.ts'
-import { LachesisApplication } from '../src/application.ts'
+import { AllmindApplication } from '../src/application.ts'
 
 const browser = { kind: 'browser' as const, id: 'test-operator', projectIds: null, permissions: null }
 const agent = { kind: 'agent' as const, id: 'local-agent', projectIds: null, permissions: null }
@@ -50,10 +50,10 @@ class ControlledCli implements DshAcpExecutor {
 }
 
 async function setup(runtime: DshAcpExecutor) {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-agent-tools-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-agent-tools-'))
   const target = join(root, 'target')
   await mkdir(target)
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   const tools = new AgentTools(app)
   const invoke = (operation: string, input: Record<string, unknown>, key: string | null = null) =>
     app.invoke(operation, input, { actor: browser, idempotencyKey: key })
@@ -123,7 +123,7 @@ test('wait surfaces a pending permission, answer resumes, and the delivery can b
     const accepted = await s.tools.call('accept', { issueId: dispatched.issueId }, agent) as Issue
     assert.equal(accepted.status, 'accepted')
     assert.equal(accepted.acceptedDeliveryId, result.deliveryId)
-    await s.tools.call('evaluate', { issueId: dispatched.issueId, score: 5, comment: 'Clean' }, agent)
+    await s.tools.call('evaluate', { requestId: 'eval-clean', issueId: dispatched.issueId, score: 5, comment: 'Clean' }, agent)
     const checked = await s.tools.call('check', { issueId: dispatched.issueId }, agent) as AgentStatus
     assert.equal(checked.status, 'accepted')
     assert.equal(checked.done, true)
@@ -158,7 +158,7 @@ test('send stores a comment and rework on a failed issue comments then retries',
     }, agent) as { issueId: string }
     const failed = await s.tools.call('wait', { issueId: dispatched.issueId, timeoutSec: 10 }, agent) as AgentStatus
     assert.equal(failed.status, 'failed')
-    const sent = await s.tools.call('send', { issueId: dispatched.issueId, text: 'Noted' }, agent) as { commentId: string }
+    const sent = await s.tools.call('send', { requestId: 'send-noted', issueId: dispatched.issueId, text: 'Noted' }, agent) as { commentId: string }
     assert.ok(sent.commentId)
     const reworked = await s.tools.call('rework', { issueId: dispatched.issueId, instructions: 'Try again' }, agent) as Issue
     assert.ok(['queued', 'blocked'].includes(reworked.status))
@@ -174,5 +174,61 @@ test('invalid input and unknown tools are reported as agent errors', async () =>
     assert.equal(invalid, 'invalid_input')
     const unknown = await s.tools.call('does_not_exist', {}, agent).then(() => null, (error: unknown) => code(error))
     assert.equal(unknown, 'unknown_tool')
+  } finally { await s.close() }
+})
+
+test('send and evaluate replay stable request IDs without repeating effects or reverting later ratings', async () => {
+  const s = await setup(new ControlledCli())
+  let reopened: AllmindApplication | undefined
+  try {
+    const { issueId } = await s.tools.call('dispatch', {
+      requestId: 'replay-ticket', project: s.project.id, profileId: s.profile.id,
+      title: 'Replay', description: 'No worker needed',
+    }, agent) as { issueId: string }
+    const send = { requestId: 'message-1', issueId, text: 'One instruction' }
+    const [first, duplicate] = await Promise.all([s.tools.call('send', send, agent), s.tools.call('send', send, agent)])
+    assert.deepEqual(duplicate, first)
+    assert.equal(s.app.domain.listComments(issueId).length, 1)
+    await assert.rejects(s.tools.call('send', { ...send, text: 'Different' }, agent), (error) => code(error) === 'idempotency_conflict')
+    await assert.rejects(s.tools.call('send', { issueId, text: 'Missing key' }, agent), (error) => code(error) === 'invalid_input')
+
+    const worker = { kind: 'worker' as const, id: 'fixture' }
+    const claim = s.app.domain.claimReadyIssue(worker, { profileId: s.profile.id })!
+    const delivery = s.app.domain.completeRun(worker, claim.run.id, claim.generation,
+      { summary: 'Fixture', files: [], evidence: [], manifestSha256: 'a'.repeat(64) })
+    const input = { requestId: 'rating-1', issueId, score: 5, comment: 'Initial' }
+    const rating = await s.tools.call('evaluate', input, agent)
+    await s.tools.call('evaluate', { ...input, requestId: 'rating-2', score: 3 }, agent)
+    s.app.domain.acceptIssue({ kind: 'operator', id: agent.id }, issueId, delivery.id, s.app.domain.getIssue(issueId).version)
+    assert.deepEqual(await s.tools.call('evaluate', input, agent), rating)
+    assert.equal(s.app.domain.listEvaluations(issueId).length, 2)
+    assert.equal(s.app.domain.getActiveEvaluation(issueId)?.score, 3)
+    await assert.rejects(s.tools.call('evaluate', { ...input, score: 4 }, agent), (error) => code(error) === 'idempotency_conflict')
+
+    await s.app.close()
+    reopened = await AllmindApplication.open(join(s.root, 'data'), new ControlledCli())
+    const tools = new AgentTools(reopened)
+    assert.deepEqual(await tools.call('send', send, agent), first)
+    assert.deepEqual(await tools.call('evaluate', input, agent), rating)
+    assert.equal(reopened.domain.listComments(issueId).length, 1)
+    assert.equal(reopened.domain.getActiveEvaluation(issueId)?.score, 3)
+  } finally { await reopened?.close(); await s.close() }
+})
+
+test('dispatch replays frozen assets after their original source is removed', async () => {
+  const s = await setup(new ControlledCli())
+  try {
+    const source = join(s.root, 'source.txt')
+    await writeFile(source, 'original attachment')
+    const input = { requestId: 'asset-replay', project: s.project.id, title: 'Assets', description: 'Read assets',
+      references: [source], attachments: [{ name: 'source.txt', sourcePath: source }] }
+    const first = await s.tools.call('dispatch', input, agent) as { issueId: string }
+    await writeFile(source, 'changed attachment')
+    assert.deepEqual(await s.tools.call('dispatch', input, agent), first)
+    assert.equal(Buffer.from(s.app.domain.issueAttachmentBytes(first.issueId)[0]!.bytes).toString(), 'original attachment')
+    await rm(source)
+    assert.deepEqual(await s.tools.call('dispatch', input, agent), first)
+    await assert.rejects(s.tools.call('dispatch', { ...input, title: 'Changed' }, agent), (error) => code(error) === 'idempotency_conflict')
+    await assert.rejects(s.tools.call('dispatch', { ...input, requestId: 'new-assets' }, agent), (error) => code(error) === 'invalid_reference')
   } finally { await s.close() }
 })

@@ -23,7 +23,7 @@ export function connectAcpClient(child: SubprocessHandle, hooks: AcpClientHooks)
   if (child.stdin === undefined || child.stdout === undefined) {
     throw new Error('subprocess-local dropped ACP stdin/stdout pipes')
   }
-  const app = createAcpClient({ name: 'lachesis-runtime' })
+  const app = createAcpClient({ name: 'allmind-runtime' })
     .onNotification(methods.client.session.update, ({ params }) => {
       hooks.onUpdate(params)
       return Promise.resolve()

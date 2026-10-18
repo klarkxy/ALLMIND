@@ -1,11 +1,22 @@
-import { DEFAULT_HARNESS_ID, getHarness } from '@lachesis/contracts'
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DEFAULT_HARNESS_ID, getHarness } from '@allmind/contracts'
 import { DshAcpRuntime } from '../executor.ts'
 import { classifyRuntimeEnvironmentError, ExecutionPolicyError, RangeExitUnconfirmedError } from '../errors.ts'
 import { finiteTimeout, withDeadline } from '../deadline.ts'
 import { SubprocessHost } from '../subprocess.ts'
-import type { DshAcpExecutor, ExecutionPolicyRequest, ExecutionPolicySupport, ExecutorOptions, RunHandle, RunSpec, RuntimeReadiness } from '../types.ts'
-import { resolveCliCommand } from './command.ts'
+import { pinnedDshBin } from '../command.ts'
+import { redactText } from '../redaction.ts'
+import type { CliProgramSource, DshAcpExecutor, ExecutableInspection, ExecutionPolicyRequest, ExecutionPolicySupport, ExecutorOptions, RunHandle, RunSpec, RuntimeReadiness } from '../types.ts'
+import type { ResolvedCliProgram } from './command.ts'
+import { DSH_VERSION } from '../types.ts'
+import { cliEnv, resolveCliProgram } from './command.ts'
 import { CliRun } from './run.ts'
+
+/** Launch checks run the resolved program briefly; they never open a session. */
+const EXECUTABLE_LAUNCH_TIMEOUT_MS = 15_000
 
 /** Native DSH retains its pinned adapter; other catalog entries use local CLIs. */
 export class LocalHarnessRuntime implements DshAcpExecutor {
@@ -67,7 +78,7 @@ export class LocalHarnessRuntime implements DshAcpExecutor {
     this.validate(spec)
     if (this.closing) return { ready: false, code: 'executor_closing', diagnostic: 'executor is closing' }
     try {
-      await withDeadline('CLI command readiness', this.options.startupTimeoutMs!, () => resolveCliCommand(getHarness(spec.harnessId!)!, spec))
+      await withDeadline('CLI command readiness', this.options.startupTimeoutMs!, () => resolveCliProgram(getHarness(spec.harnessId!)!, spec))
       // Resolution is model-free. Native Job support is checked by host.start().
       await this.host.start()
       this.assertOpenRange()
@@ -77,6 +88,129 @@ export class LocalHarnessRuntime implements DshAcpExecutor {
       const host = classifyRuntimeEnvironmentError(error)
       if (host) throw host
       return { ready: false, code: 'cli_command_unavailable', diagnostic: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  /**
+   * Resolve the harness program and run its version args in a managed range.
+   * The launch check spawns no session and sends no prompt; an unconfirmed
+   * range exit fences the runtime exactly like a Run's.
+   */
+  async inspectExecutable(harnessId: string, config: Record<string, unknown> = {}): Promise<ExecutableInspection> {
+    const checkedAt = new Date().toISOString()
+    const missing = (detail: string): ExecutableInspection => ({
+      harnessId, checkedAt,
+      program: { status: 'missing', path: null, argv: null, source: null, detail: redactText(detail).slice(0, 2_000) },
+      launch: { status: 'skipped', version: null, exitCode: null, detail: 'program did not resolve' },
+    })
+    const harness = getHarness(harnessId)
+    if (!harness) return missing(`Unknown harness ID ${harnessId}`)
+    if (harness.protocol === 'dsh') {
+      const path = pinnedDshBin()
+      const found = existsSync(path)
+      return {
+        harnessId, checkedAt,
+        program: { status: found ? 'found' : 'missing', path, argv: found ? [process.execPath, path] : null,
+          source: 'pinned' as CliProgramSource, detail: found ? null : 'Pinned package-local dsh runtime is absent' },
+        launch: { status: 'skipped', version: DSH_VERSION, exitCode: null, detail: 'pinned package; not executed' },
+      }
+    }
+    this.assertOpenRange()
+    let resolved: ResolvedCliProgram
+    try {
+      resolved = await resolveCliProgram(harness, { harnessConfig: config })
+    } catch (error) {
+      return missing(error instanceof Error ? error.message : String(error))
+    }
+    if (this.closing) {
+      return {
+        harnessId, checkedAt,
+        program: { status: 'found', path: resolved.path, argv: resolved.programArgv, source: resolved.source, detail: null },
+        launch: { status: 'skipped', version: null, exitCode: null, detail: 'executor is closing' },
+      }
+    }
+    const launch = await this.launchVersionCheck(harness, resolved, config).catch((error: unknown) => {
+      if (error instanceof RangeExitUnconfirmedError) { this.fence(); throw error }
+      return { status: 'failed' as const, version: null, exitCode: null, detail: redactText(error instanceof Error ? error.message : String(error)).slice(0, 2_000) }
+    })
+    return {
+      harnessId, checkedAt,
+      program: { status: 'found', path: resolved.path, argv: resolved.programArgv, source: resolved.source, detail: null },
+      launch,
+    }
+  }
+  private async launchVersionCheck(
+    harness: NonNullable<ReturnType<typeof getHarness>>,
+    resolved: { programArgv: string[] },
+    config: Record<string, unknown>,
+  ): Promise<ExecutableInspection['launch']> {
+    const root = await mkdtemp(join(tmpdir(), 'allmind-exec-probe-'))
+    let rangeExited = true
+    try {
+      await this.host.start()
+      const env = cliEnv({ cwd: root, dshHome: root, provider: '', model: '', harnessId: harness.id, harnessConfig: config }, root)
+      const argv = [...resolved.programArgv, ...(harness.versionArgs ?? ['--version'])]
+      const spawned = this.host.spawn({ argv, cwd: root, env, graceMs: this.options.disposeGraceMs!,
+        stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 64 * 1024 } } })
+      rangeExited = false
+      spawned.stdin?.on('error', () => {})
+      spawned.stdin?.end()
+      let stdout = ''
+      let bytes = 0
+      const read = (async () => {
+        if (!spawned.stdout) return
+        spawned.stdout.setEncoding('utf8')
+        for await (const chunk of spawned.stdout) {
+          bytes += Buffer.byteLength(chunk)
+          if (bytes > 64 * 1024) break
+          stdout += chunk
+        }
+      })()
+      const exited = await withDeadline('CLI launch check', EXECUTABLE_LAUNCH_TIMEOUT_MS,
+        (signal) => spawned.waitForExit(signal)).catch((error: unknown) => {
+        if (error instanceof RangeExitUnconfirmedError) throw error
+        return false
+      })
+      if (!exited) {
+        let confirmed = false
+        try {
+          spawned.terminate()
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), this.options.disposeTimeoutMs!)
+          try {
+            confirmed = await spawned.waitForExit(controller.signal)
+          } finally {
+            clearTimeout(timer)
+          }
+        } catch (error) {
+          // Observation or termination failure is not a classified client failure:
+          // the managed range may still be alive, so keep the probe directory.
+          if (error instanceof RangeExitUnconfirmedError) throw error
+          throw new RangeExitUnconfirmedError('CLI launch check range exit is unconfirmed', { cause: error })
+        }
+        if (!confirmed) throw new RangeExitUnconfirmedError('CLI launch check range exit is unconfirmed')
+        rangeExited = true
+        return { status: 'failed' as const, version: null, exitCode: null, detail: 'version check timed out' }
+      }
+      rangeExited = true
+      const outcome = await spawned.done.then(value => value, () => undefined)
+      await read.catch(() => {})
+      const stderr = spawned.collected.stderr?.readFrom(0).text ?? ''
+      const version = /\d+\.\d+(?:\.\d+)?(?:[-+.\w]*)?/.exec(stdout)?.[0]
+        ?? /\d+\.\d+(?:\.\d+)?(?:[-+.\w]*)?/.exec(stderr)?.[0] ?? null
+      // Confirmed exit only proves the range is empty. A bad or missing status is still a failed launch.
+      if (!outcome || outcome.exitCode !== 0 || outcome.signal) {
+        const detail = !outcome
+          ? 'version check outcome is unavailable'
+          : outcome.signal
+            ? `version check exited on signal ${outcome.signal}`
+            : `version check exited ${String(outcome.exitCode)}`
+        return { status: 'failed' as const, version, exitCode: outcome?.exitCode ?? null, detail }
+      }
+      return { status: 'passed' as const, version, exitCode: outcome.exitCode,
+        detail: version === null ? 'no version token in output' : null }
+    } finally {
+      // Never remove a directory a still-running managed range may use.
+      if (rangeExited) await rm(root, { recursive: true, force: true }).catch(() => {})
     }
   }
   async start(spec: RunSpec): Promise<RunHandle> {

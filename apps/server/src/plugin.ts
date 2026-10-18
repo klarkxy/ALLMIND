@@ -4,10 +4,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
-import { closeDataRoot } from '@lachesis/plugin-domain'
+import { closeDataRoot } from '@allmind/plugin-domain'
 import { AgentTools } from './agent.js'
 import { AuthError, AuthStore, localOperator } from './auth.js'
-import { LachesisApplication } from './application.js'
+import { AllmindApplication } from './application.js'
 import { handleHttpApi } from './http.js'
 import { createMcpHttpHandler, type McpActor, type McpHttpHandler } from './mcp.js'
 
@@ -94,30 +94,30 @@ function serveWeb(staticRoot: string, req: IncomingMessage, res: ServerResponse)
 /**
  * The browser-facing half of the service: the JSON API and the SPA fallback.
  *
- * It composes no storage and no harness. `@lachesis/base` supplies the data-root
+ * It composes no storage and no harness. `@allmind/base` supplies the data-root
  * claim, the domain service, the workspace, the harness and the scheduler, and
  * this plugin only registers HTTP routes over the operations they expose.
  * External agents use those same routes with a project-scoped bearer token.
  */
-export default class LachesisServer extends Service {
-  static inject = ['webServer', 'lachesis.domain', 'lachesis.scheduler', 'lachesis.dataRoot']
+export default class AllmindServer extends Service {
+  static inject = ['webServer', 'allmind.domain', 'allmind.scheduler', 'allmind.dataRoot']
   static Config = z.object({
     staticRoot: z.string().required(),
     launchId: z.string(),
   })
 
   constructor(ctx: Context, private readonly config: Config) {
-    super(ctx, 'lachesisServer')
+    super(ctx, 'allmindServer')
   }
 
   async [Service.init](): Promise<void> {
-    const domain = this.ctx.get('lachesis.domain')
-    const supervisor = this.ctx.get('lachesis.scheduler')
-    const lease = this.ctx.get('lachesis.dataRoot')
-    if (!domain) throw new Error('lachesis.domain is unavailable')
-    if (!supervisor) throw new Error('lachesis.scheduler is unavailable')
-    if (!lease) throw new Error('lachesis.dataRoot is unavailable')
-    const app = LachesisApplication.fromServices({
+    const domain = this.ctx.get('allmind.domain')
+    const supervisor = this.ctx.get('allmind.scheduler')
+    const lease = this.ctx.get('allmind.dataRoot')
+    if (!domain) throw new Error('allmind.domain is unavailable')
+    if (!supervisor) throw new Error('allmind.scheduler is unavailable')
+    if (!lease) throw new Error('allmind.dataRoot is unavailable')
+    const app = AllmindApplication.fromServices({
       domain,
       supervisor,
       dataRoot: lease.dataRoot,
@@ -159,7 +159,7 @@ export default class LachesisServer extends Service {
       kind: 'exact',
       path: '/api/v1/health',
       handler: (_req, res) => sendJson(res, 200, {
-        data: { ready: true, product: 'Lachesis', runtimeVersion: '0.1.7-alpha.2', launchId: this.config.launchId ?? null },
+        data: { ready: true, product: 'ALLMIND', runtimeVersion: '0.1.7-alpha.2', launchId: this.config.launchId ?? null },
       }),
     })
     routes.push(health)
@@ -231,7 +231,7 @@ export default class LachesisServer extends Service {
     const fallback = this.ctx.webServer.registerFallback((req, res) => serveWeb(this.config.staticRoot, req, res))
     routes.push(fallback)
     app.start()
-    this.ctx.effect(() => cleanup, 'lachesisServer.routes')
+    this.ctx.effect(() => cleanup, 'allmindServer.routes')
     } catch (error) {
       try { await cleanup() }
       catch (cleanupError) {

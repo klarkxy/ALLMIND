@@ -8,6 +8,7 @@ import type {
   Evidence,
   FileChange,
   Id,
+  ISODate,
   Issue,
   IssueEvent,
   IssueStatus,
@@ -31,10 +32,10 @@ import type {
   StorageAdmission,
   StorageReservation,
   StorageReservationBackend,
-} from '@lachesis/contracts'
-import { DEFAULT_STORAGE_POLICY, getHarness, CLI_ADAPTER_VERSION, type AttendanceMode } from '@lachesis/contracts'
+} from '@allmind/contracts'
+import { DEFAULT_STORAGE_POLICY, getHarness, CLI_ADAPTER_VERSION, type AttendanceMode } from '@allmind/contracts'
 import { DomainError, ErrorCode } from './errors.ts'
-import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, MIGRATION_V8, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
+import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, MIGRATION_V8, MIGRATION_V9, DEFAULT_HARNESS_ID, SCHEMA_VERSION } from './schema.ts'
 import { resolveIssueReferences } from './issue-references.ts'
 import type {
   Actor,
@@ -162,8 +163,10 @@ export class DomainService {
     db.exec('PRAGMA synchronous = NORMAL')
     const service = new DomainService(db)
     try {
-      service.migrate()
-      service.assertApplicationsResolved()
+      service.tx(() => {
+        service.migrate()
+        service.assertApplicationsResolved()
+      })
       if (options.recoverInterrupted !== false) service.recoverInterrupted()
       return service
     } catch (error) {
@@ -181,21 +184,23 @@ export class DomainService {
     return asInt(row?.version)
   }
 
-  createProject(actor: Actor, input: CreateProjectInput): Project {
+  createProject(actor: Actor, input: CreateProjectInput, idempotency?: IdempotencyRef): Project {
     requireOperator(actor, 'create projects')
     this.assertWorkspaceKind(input.kind)
     if (!input.name.trim()) throw new DomainError(ErrorCode.invalidInput, 'Project name is required')
     if (!input.rootPath.trim()) throw new DomainError(ErrorCode.invalidInput, 'Project rootPath is required')
-    const project: Project = {
-      id: newId(),
-      name: input.name.trim(),
-      kind: input.kind,
-      rootPath: input.rootPath,
-      targetBranch: input.targetBranch ?? null,
-      verificationCommand: input.verificationCommand ?? null,
-      createdAt: nowIso(),
-    }
-    this.tx(() => {
+    const insert = () => this.tx(() => {
+      const project: Project = {
+        id: newId(),
+        name: input.name.trim(),
+        kind: input.kind,
+        rootPath: input.rootPath,
+        targetBranch: input.targetBranch ?? null,
+        verificationCommand: input.verificationCommand ?? null,
+        version: 1,
+        archivedAt: null,
+        createdAt: nowIso(),
+      }
       this.db.prepare(
         `INSERT INTO projects (id, name, kind, root_path, target_branch, verification_command, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -210,8 +215,9 @@ export class DomainService {
       )
       this.db.prepare('INSERT INTO project_dispatch (project_id, version, paused) VALUES (?, 1, 0)').run(project.id)
       this.emit(project.id, null, null, 'project.created', { name: project.name })
+      return project
     })
-    return project
+    return idempotency ? this.withIdempotency(actor, '', 'project.create', idempotency, insert) : insert()
   }
 
   getProject(id: Id): Project {
@@ -240,7 +246,14 @@ export class DomainService {
       throw new DomainError(ErrorCode.invalidInput, 'Invalid scheduler settings')
     }
     for (const [profileId, limit] of Object.entries(input.profileLimits)) {
-      this.getProfile(profileId)
+      try {
+        this.getProfile(profileId)
+      } catch (error) {
+        if (error instanceof DomainError && error.code === ErrorCode.notFound) {
+          throw new DomainError(ErrorCode.invalidReference, 'Profile limit refers to an unknown profile', { profileId })
+        }
+        throw error
+      }
       if (!validLimit(limit)) throw new DomainError(ErrorCode.invalidInput, 'Profile limit must be positive')
     }
     for (const [provider, limit] of Object.entries(input.providerLimits)) {
@@ -303,7 +316,104 @@ export class DomainService {
     })
   }
 
-  createProfile(actor: Actor, input: CreateProfileInput): Profile {
+  private projectActiveCount(projectId: Id): number {
+    return asInt(this.db.prepare(`SELECT COUNT(*) AS count FROM runs r JOIN issues i ON i.id = r.issue_id
+      WHERE i.project_id = ? AND (r.status IN ${OCCUPIED_RUN} OR i.status IN ('starting','running','needs_input'))`).get(projectId)?.count)
+  }
+
+  /** Per-status issue counts for a project, for management views. */
+  issueStatusCounts(projectId: Id): Record<IssueStatus, number> {
+    this.getProject(projectId)
+    const counts: Partial<Record<IssueStatus, number>> = {}
+    for (const row of this.db.prepare('SELECT status, COUNT(*) AS count FROM issues WHERE project_id = ? GROUP BY status').all(projectId)) {
+      counts[asText(row.status) as IssueStatus] = asInt(row.count)
+    }
+    return counts as Record<IssueStatus, number>
+  }
+
+  profileActiveRunCount(profileId: Id): number {
+    this.getProfile(profileId)
+    return asInt(this.db.prepare(`SELECT COUNT(*) AS count FROM runs WHERE profile_id = ? AND status IN ${OCCUPIED_RUN}`).get(profileId)?.count)
+  }
+
+  updateProject(
+    actor: Actor,
+    id: Id,
+    patch: { name?: string; rootPath?: string; targetBranch?: string | null; verificationCommand?: string | null; kind?: unknown },
+    expectedVersion: number,
+  ): Project {
+    requireOperator(actor, 'update projects')
+    if ('kind' in patch) {
+      throw new DomainError(ErrorCode.invalidInput, 'Project kind cannot change; register a new project')
+    }
+    if (!Number.isSafeInteger(expectedVersion)) throw new DomainError(ErrorCode.invalidInput, 'An expected project version is required')
+    return this.tx(() => {
+      const current = this.getProject(id)
+      if (current.version !== expectedVersion) {
+        throw new DomainError(ErrorCode.versionConflict, 'Project version is stale', { expected: expectedVersion, actual: current.version })
+      }
+      const next = {
+        name: patch.name !== undefined ? patch.name.trim() : current.name,
+        rootPath: patch.rootPath !== undefined ? patch.rootPath.trim() : current.rootPath,
+        targetBranch: patch.targetBranch === undefined ? current.targetBranch : patch.targetBranch,
+        verificationCommand: patch.verificationCommand === undefined ? current.verificationCommand : patch.verificationCommand,
+      }
+      if (!next.name) throw new DomainError(ErrorCode.invalidInput, 'Project name is required')
+      if (!next.rootPath) throw new DomainError(ErrorCode.invalidInput, 'Project rootPath is required')
+      if (next.targetBranch !== null && !next.targetBranch.trim()) {
+        throw new DomainError(ErrorCode.invalidInput, 'Project targetBranch must not be empty')
+      }
+      if (next.verificationCommand !== null && !next.verificationCommand.trim()) {
+        throw new DomainError(ErrorCode.invalidInput, 'Project verificationCommand must not be empty')
+      }
+      const changed: string[] = []
+      for (const key of ['name', 'rootPath', 'targetBranch', 'verificationCommand'] as const) {
+        if (next[key] !== current[key]) changed.push(key)
+      }
+      if (changed.includes('rootPath') || changed.includes('targetBranch')) {
+        const activeRunCount = this.projectActiveCount(id)
+        if (activeRunCount > 0) {
+          throw new DomainError(ErrorCode.projectBusy, 'Project has live runs; change the target after they finish', { activeRunCount })
+        }
+      }
+      const result = this.db.prepare(
+        `UPDATE projects SET name = ?, root_path = ?, target_branch = ?, verification_command = ?, version = version + 1
+         WHERE id = ? AND version = ?`,
+      ).run(next.name, next.rootPath, next.targetBranch, next.verificationCommand, id, current.version)
+      if (Number(result.changes) === 0) {
+        throw new DomainError(ErrorCode.versionConflict, 'Project version is stale', { expected: expectedVersion })
+      }
+      this.emit(id, null, null, 'project.updated', { changed })
+      return this.getProject(id)
+    })
+  }
+
+  setProjectArchived(actor: Actor, id: Id, archived: boolean, expectedVersion: number): Project {
+    requireOperator(actor, 'archive projects')
+    if (typeof archived !== 'boolean') throw new DomainError(ErrorCode.invalidInput, 'archived must be boolean')
+    return this.tx(() => {
+      const current = this.getProject(id)
+      if (current.version !== expectedVersion) {
+        throw new DomainError(ErrorCode.versionConflict, 'Project version is stale', { expected: expectedVersion, actual: current.version })
+      }
+      if (archived && current.archivedAt === null) {
+        const activeRunCount = this.projectActiveCount(id)
+        if (activeRunCount > 0) {
+          throw new DomainError(ErrorCode.projectBusy, 'Project has live runs; archive it after they finish', { activeRunCount })
+        }
+        this.db.prepare('UPDATE projects SET archived_at = ?, version = version + 1 WHERE id = ?').run(nowIso(), id)
+        this.emit(id, null, null, 'project.archived', {})
+      } else if (!archived && current.archivedAt !== null) {
+        this.db.prepare('UPDATE projects SET archived_at = NULL, version = version + 1 WHERE id = ?').run(id)
+        this.emit(id, null, null, 'project.unarchived', {})
+      } else {
+        this.db.prepare('UPDATE projects SET version = version + 1 WHERE id = ?').run(id)
+      }
+      return this.getProject(id)
+    })
+  }
+
+  createProfile(actor: Actor, input: CreateProfileInput, idempotency?: IdempotencyRef): Profile {
     requireOperator(actor, 'create profiles')
     this.assertProfileInput(input)
     const config = resolveProfileConfig({
@@ -313,21 +423,22 @@ export class DomainService {
       ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
       ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
     }, null)
-    const createdAt = nowIso()
-    const profile: Profile = {
-      id: newId(),
-      name: input.name.trim(),
-      avatarPresetId: input.avatarPresetId,
-      harnessId: config.harnessId,
-      configJson: config.configJson,
-      providerRef: config.providerRef,
-      modelId: config.modelId,
-      reasoningEffort: config.reasoningEffort,
-      revision: 1,
-      disabled: false,
-      createdAt,
-    }
-    this.tx(() => {
+    const insert = () => this.tx(() => {
+      const createdAt = nowIso()
+      const profile: Profile = {
+        id: newId(),
+        name: input.name.trim(),
+        avatarPresetId: input.avatarPresetId,
+        harnessId: config.harnessId,
+        configJson: config.configJson,
+        providerRef: config.providerRef,
+        modelId: config.modelId,
+        reasoningEffort: config.reasoningEffort,
+        revision: 1,
+        version: 1,
+        disabled: false,
+        createdAt,
+      }
       this.db.prepare(
         `INSERT INTO profiles (id, name, avatar_preset_id, harness_id, config_json,
            provider_ref, model_id, reasoning_effort, revision, disabled, created_at)
@@ -347,8 +458,25 @@ export class DomainService {
         `INSERT INTO profile_revisions (profile_id, revision, provider_ref, model_id, reasoning_effort, created_at, harness_id, config_json)
          VALUES (?, 1, ?, ?, ?, ?, ?, ?)`,
       ).run(profile.id, profile.providerRef, profile.modelId, profile.reasoningEffort, createdAt, profile.harnessId, profile.configJson)
+      return profile
     })
-    return profile
+    return idempotency ? this.withIdempotency(actor, '', 'profile.create', idempotency, insert) : insert()
+  }
+
+  /** Duplicate a profile under a new name; idempotent under the caller's key. */
+  copyProfile(actor: Actor, sourceId: Id, name: string, idempotency?: IdempotencyRef): Profile {
+    requireOperator(actor, 'copy profiles')
+    const source = this.getProfile(sourceId)
+    const copy = () => this.createProfile(actor, {
+      name,
+      avatarPresetId: source.avatarPresetId,
+      harnessId: source.harnessId,
+      configJson: source.configJson,
+      providerRef: source.providerRef,
+      modelId: source.modelId,
+      reasoningEffort: source.reasoningEffort,
+    })
+    return idempotency ? this.withIdempotency(actor, '', 'profile.copy', idempotency, copy) : copy()
   }
 
   getProfile(id: Id): Profile {
@@ -366,14 +494,23 @@ export class DomainService {
     actor: Actor,
     id: Id,
     patch: Partial<CreateProfileInput> & { disabled?: boolean },
-    expectedRevision: number,
+    expected: { version?: number; revision?: number },
   ): Profile {
     requireOperator(actor, 'update profiles')
+    if (expected.version === undefined && expected.revision === undefined) {
+      throw new DomainError(ErrorCode.invalidInput, 'An expected version or revision is required')
+    }
     return this.tx(() => {
       const current = this.getProfile(id)
-      if (current.revision !== expectedRevision) {
+      if (expected.version !== undefined && current.version !== expected.version) {
+        throw new DomainError(ErrorCode.versionConflict, 'Profile version is stale', {
+          expectedVersion: expected.version,
+          actualVersion: current.version,
+        })
+      }
+      if (expected.revision !== undefined && current.revision !== expected.revision) {
         throw new DomainError(ErrorCode.versionConflict, 'Profile revision is stale', {
-          expectedRevision,
+          expectedRevision: expected.revision,
           actual: current.revision,
         })
       }
@@ -419,8 +556,8 @@ export class DomainService {
       const result = this.db.prepare(
         `UPDATE profiles
          SET name = ?, avatar_preset_id = ?, harness_id = ?, config_json = ?, provider_ref = ?, model_id = ?,
-             reasoning_effort = ?, revision = ?, disabled = ?
-         WHERE id = ? AND revision = ?`,
+             reasoning_effort = ?, revision = ?, disabled = ?, version = version + 1
+         WHERE id = ? AND version = ?`,
       ).run(
         next.name,
         next.avatarPresetId,
@@ -432,10 +569,10 @@ export class DomainService {
         revision,
         next.disabled ? 1 : 0,
         id,
-        expectedRevision,
+        current.version,
       )
       if (Number(result.changes) === 0) {
-        throw new DomainError(ErrorCode.versionConflict, 'Profile revision is stale')
+        throw new DomainError(ErrorCode.versionConflict, 'Profile version is stale')
       }
       if (configChanged) {
         this.db.prepare(
@@ -494,6 +631,9 @@ export class DomainService {
     this.assertExecutionPolicy(input)
     return this.withIdempotency(actor, input.projectId, 'issue.create', idempotency, () => {
       const project = this.getProject(input.projectId)
+      if (project.archivedAt !== null) {
+        throw new DomainError(ErrorCode.projectArchived, 'Project is archived', { projectId: project.id })
+      }
       const dependsOn = [...new Set(input.dependsOn ?? [])]
       const relatedIssues = resolveIssueReferences(this, project.id, input.relatedIssues)
       const ownedPaths = normalizeScope(input.ownedPaths)
@@ -679,12 +819,12 @@ export class DomainService {
     return { items, nextCursor: extra && last ? makeCursor(last.createdAt, last.id) : null }
   }
 
-  addIssueComment(actor: Actor, issueId: Id, text: string): IssueComment {
+  addIssueComment(actor: Actor, issueId: Id, text: string, idempotency?: IdempotencyRef): IssueComment {
     requireOperator(actor, 'comment on issues')
     const trimmed = text.trim()
     if (!trimmed) throw new DomainError(ErrorCode.invalidInput, 'Comment text is required')
-    return this.tx(() => {
-      const issue = this.getIssue(issueId)
+    const issue = this.getIssue(issueId)
+    const create = () => {
       const comment: IssueComment = {
         id: newId(),
         issueId,
@@ -698,7 +838,10 @@ export class DomainService {
       ).run(comment.id, issueId, trimmed, actor.id, comment.createdAt)
       this.emit(issue.projectId, issueId, issue.currentRunId, 'issue.commented', { commentId: comment.id })
       return comment
-    })
+    }
+    return idempotency
+      ? this.withIdempotency(actor, issue.projectId, 'issue.comment', idempotency, create)
+      : this.tx(create)
   }
 
   markCommentDelivered(commentId: Id): IssueComment {
@@ -1195,6 +1338,7 @@ export class DomainService {
     const unsupportedPolicy = this.executionPolicySupport?.({ harnessId: profile.harnessId, attendance: issue.attendance ?? 'manual', accessMode: issue.accessMode ?? 'workspace-write',
       requireFull: false })
     if (unsupportedPolicy) return result('profile_unavailable', unsupportedPolicy)
+    if (this.getProject(issue.projectId).archivedAt !== null) return result('archived', 'Project is archived')
     if (!this.dependenciesSatisfied(issue.dependsOn)) return result('dependency', 'Dependencies must be accepted and applied')
     const dispatch = this.getProjectDispatchState(issue.projectId)
     if (dispatch.paused) return result('paused', 'Project dispatch is paused')
@@ -1599,7 +1743,7 @@ export class DomainService {
    * Older databases may hold an interrupted apply: any `applications` row in
    * `applying` or `recovery_required` means the project target may be
    * half-written. Refuse to open until the operator finishes or rolls it back
-   * with a Lachesis version that still writes targets (commit f0ae29a or
+   * with an ALLMIND version that still writes targets (commit f0ae29a or
    * earlier). Rows in any other status are inert history.
    */
   private assertApplicationsResolved(): void {
@@ -1609,7 +1753,7 @@ export class DomainService {
     if (row) {
       throw new DomainError(ErrorCode.conflict,
         'An interrupted application may have left the project target half-written; ' +
-        'finish or roll it back with Lachesis at commit f0ae29a or earlier before upgrading',
+        'finish or roll it back with ALLMIND at commit f0ae29a or earlier before upgrading',
         { applicationId: asText(row.id) })
     }
   }
@@ -1639,6 +1783,91 @@ export class DomainService {
     const items = (extra ? rows.slice(0, limit) : rows).map((row) => this.mapEvent(row))
     const last = items[items.length - 1]
     return { items, nextCursor: extra && last ? String(last.sequence) : null }
+  }
+
+  /** Latest event per requested type for one run, e.g. `run.route` or `run.failed`. */
+  latestRunEvents(runId: Id, types: string[]): Map<string, IssueEvent> {
+    const result = new Map<string, IssueEvent>()
+    if (types.length === 0) return result
+    const placeholders = types.map(() => '?').join(', ')
+    const rows = this.db.prepare(
+      `SELECT * FROM events WHERE run_id = ? AND type IN (${placeholders}) ORDER BY sequence DESC`,
+    ).all(runId, ...types)
+    for (const row of rows) {
+      const event = this.mapEvent(row)
+      if (!result.has(event.type)) result.set(event.type, event)
+    }
+    return result
+  }
+
+  /** The last `n` events of one type for a run, in chronological order. */
+  runEventTail(runId: Id, type: string, n: number): IssueEvent[] {
+    const rows = this.db.prepare(
+      'SELECT * FROM events WHERE run_id = ? AND type = ? ORDER BY sequence DESC LIMIT ?',
+    ).all(runId, type, Math.max(1, Math.trunc(n)))
+    return rows.reverse().map((row) => this.mapEvent(row))
+  }
+
+  /** created_at of the newest recorded event for a run; null when it has none. */
+  lastRunEventAt(runId: Id): ISODate | null {
+    const row = this.db.prepare(
+      'SELECT created_at FROM events WHERE run_id = ? ORDER BY sequence DESC LIMIT 1',
+    ).get(runId)
+    return row ? asText(row.created_at) : null
+  }
+
+  /**
+   * Status overview rows for the compact agent `status` view. `open` keeps
+   * in-flight statuses plus accepted-but-unapplied issues that still carry
+   * files; applied or empty accepted issues and cancelled issues drop out.
+   * Cursor is over (updated_at DESC, id DESC).
+   */
+  listWorkIssues(filter: { projectIds: Id[] | null; open: boolean; cursor?: string | null; limit?: number }): Page<Issue> {
+    const limit = Math.max(1, Math.min(50, Math.trunc(filter.limit ?? 20)))
+    const params: SQLInputValue[] = []
+    let sql = 'SELECT * FROM issues WHERE 1 = 1'
+    if (filter.projectIds !== null) {
+      if (filter.projectIds.length === 0) return { items: [], nextCursor: null }
+      sql += ` AND project_id IN (${filter.projectIds.map(() => '?').join(', ')})`
+      params.push(...filter.projectIds)
+    }
+    if (filter.open) {
+      sql += ` AND (status IN ('queued','blocked','starting','running','needs_input','awaiting_review','failed','recovery_required')
+        OR (status = 'accepted' AND applied_at IS NULL AND accepted_delivery_id IS NOT NULL
+            AND (SELECT files FROM deliveries WHERE id = issues.accepted_delivery_id) != '[]'))`
+    }
+    if (filter.cursor) {
+      const separator = filter.cursor.lastIndexOf('~')
+      const at = filter.cursor.slice(0, separator)
+      const id = filter.cursor.slice(separator + 1)
+      if (separator < 0 || at === '' || id === '') {
+        throw new DomainError(ErrorCode.invalidInput, 'Invalid issue cursor')
+      }
+      sql += ' AND (updated_at < ? OR (updated_at = ? AND id < ?))'
+      params.push(at, at, id)
+    }
+    sql += ' ORDER BY updated_at DESC, id DESC LIMIT ?'
+    params.push(limit + 1)
+    const rows = this.db.prepare(sql).all(...params)
+    const extra = rows.length > limit
+    const items = (extra ? rows.slice(0, limit) : rows).map((row) => this.mapIssue(row))
+    const last = items[items.length - 1]
+    return { items, nextCursor: extra && last ? `${last.updatedAt}~${last.id}` : null }
+  }
+
+  /** Status counts across the caller-visible projects, regardless of filters. */
+  workIssueCounts(projectIds: Id[] | null): Record<string, number> {
+    const params: SQLInputValue[] = []
+    let sql = 'SELECT status, COUNT(*) AS count FROM issues WHERE 1 = 1'
+    if (projectIds !== null) {
+      if (projectIds.length === 0) return {}
+      sql += ` AND project_id IN (${projectIds.map(() => '?').join(', ')})`
+      params.push(...projectIds)
+    }
+    sql += ' GROUP BY status'
+    const counts: Record<string, number> = {}
+    for (const row of this.db.prepare(sql).all(...params)) counts[asText(row.status)] = asInt(row.count)
+    return counts
   }
 
   recordRunEvent(actor: Actor, runId: Id, expectedGeneration: number, type: string, data: unknown): void {
@@ -1696,7 +1925,7 @@ export class DomainService {
     `)
     const row = this.db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()
     const version = row?.version === null || row?.version === undefined ? 0 : asInt(row.version)
-    if (version > SCHEMA_VERSION) throw new DomainError(ErrorCode.conflict, 'Database schema is newer than this Lachesis version')
+    if (version > SCHEMA_VERSION) throw new DomainError(ErrorCode.conflict, 'Database schema is newer than this ALLMIND version')
     if (version < 1) this.tx(() => {
       this.db.exec(MIGRATION_V1)
       this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?)').run(nowIso())
@@ -1728,6 +1957,10 @@ export class DomainService {
     if (version < 8) this.tx(() => {
       this.db.exec(MIGRATION_V8)
       this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (8, ?)').run(nowIso())
+    })
+    if (version < 9) this.tx(() => {
+      this.db.exec(MIGRATION_V9)
+      this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (9, ?)').run(nowIso())
     })
   }
 
@@ -1824,6 +2057,8 @@ export class DomainService {
 
   private tryClaim(actor: Actor, issue: Issue, profile: Profile, options: ClaimOptions): Claim | null {
     if (issue.dispatch.mode === 'require' && issue.dispatch.profileId !== profile.id) return null
+    const project = this.getProject(issue.projectId)
+    if (project.archivedAt !== null) return null
     const admission = this.storageAdmissions?.get(issue.id)
     if (this.storageAdmissions !== null && this.storageAdmissionFailure(admission)) return null
     const config = resolveProfileConfig({}, profile)
@@ -1838,7 +2073,7 @@ export class DomainService {
       accessMode: issue.accessMode ?? 'workspace-write', attendance: issue.attendance ?? 'manual',
       isolationRequirement: issue.isolationRequirement ?? 'trusted-host', capacityKey: config.providerRef,
       boundaryMode: harness?.protocol === 'dsh' ? 'native-tools' : 'trusted-host',
-      sourceSelection: { kind: this.getProject(issue.projectId).kind, baseRef: admission?.sourceRef ?? options.baseRef ?? null },
+      sourceSelection: { kind: project.kind, baseRef: admission?.sourceRef ?? options.baseRef ?? null },
     }
     const now = nowIso()
     const runId = newId()
@@ -1851,7 +2086,7 @@ export class DomainService {
        WHERE id = ? AND status = 'queued' AND generation = ?`,
     ).run(generation, runId, now, issue.id, generation - 1)
     if (Number(updated.changes) === 0) return null
-    const workspacePath = options.workspacePath ?? this.getProject(issue.projectId).rootPath
+    const workspacePath = options.workspacePath ?? project.rootPath
     try {
       this.db.prepare(
         `INSERT INTO runs (
@@ -2033,6 +2268,8 @@ export class DomainService {
       rootPath: asText(row.root_path),
       targetBranch: asTextOrNull(row.target_branch),
       verificationCommand: asTextOrNull(row.verification_command),
+      version: asInt(row.version),
+      archivedAt: asTextOrNull(row.archived_at),
       createdAt: asText(row.created_at),
     }
   }
@@ -2057,6 +2294,7 @@ export class DomainService {
       modelId: (config ? harnessText(config.modelId) : undefined) ?? modelId,
       reasoningEffort: configReasoning === undefined ? reasoningEffort : configReasoning,
       revision: asInt(row.revision),
+      version: asInt(row.version),
       disabled: asInt(row.disabled) === 1,
       createdAt: asText(row.created_at),
     }

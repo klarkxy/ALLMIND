@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { DomainError } from '@lachesis/plugin-domain'
-import { WorkspaceError } from '@lachesis/plugin-workspace'
+import { DomainError } from '@allmind/plugin-domain'
+import { WorkspaceError } from '@allmind/plugin-workspace'
 import type { AgentTools } from './agent.js'
-import { ApplicationError, type LachesisApplication } from './application.js'
+import { ApplicationError, type AllmindApplication } from './application.js'
 import { AuthError, localOperator, type AuthStore } from './auth.js'
 
 interface Route {
@@ -28,13 +28,18 @@ const routes: Route[] = [
   { method: 'POST', pattern: /^\/api\/v1\/runs\/(?<runId>[^/]+)\/checkpoint$/, operation: 'run.checkpoint', permission: 'issue.rework' },
   { method: 'GET', pattern: /^\/api\/v1\/projects$/, operation: 'project.list', permission: 'project.read' },
   { method: 'POST', pattern: /^\/api\/v1\/projects$/, operation: 'project.create', permission: 'project.create', created: true },
+  { method: 'POST', pattern: /^\/api\/v1\/projects\/inspect$/, operation: 'project.inspect', permission: 'project.read' },
   { method: 'GET', pattern: /^\/api\/v1\/projects\/(?<projectId>[^/]+)$/, operation: 'project.get', permission: 'project.read' },
+  { method: 'PATCH', pattern: /^\/api\/v1\/projects\/(?<projectId>[^/]+)$/, operation: 'project.update', permission: 'project.control' },
+  { method: 'POST', pattern: /^\/api\/v1\/projects\/(?<projectId>[^/]+)\/archive$/, operation: 'project.archive', permission: 'project.control' },
   { method: 'GET', pattern: /^\/api\/v1\/profiles$/, operation: 'profile.list', permission: 'profile.read' },
   { method: 'POST', pattern: /^\/api\/v1\/profiles$/, operation: 'profile.create', permission: 'profile.create', created: true },
   { method: 'POST', pattern: /^\/api\/v1\/profiles\/capabilities$/, operation: 'profile.capabilities', permission: 'profile.read' },
   { method: 'GET', pattern: /^\/api\/v1\/profiles\/(?<profileId>[^/]+)$/, operation: 'profile.get', permission: 'profile.read' },
   { method: 'PATCH', pattern: /^\/api\/v1\/profiles\/(?<profileId>[^/]+)$/, operation: 'profile.update', permission: 'profile.update' },
+  { method: 'POST', pattern: /^\/api\/v1\/profiles\/(?<profileId>[^/]+)\/copy$/, operation: 'profile.copy', permission: 'profile.create', created: true },
   { method: 'GET', pattern: /^\/api\/v1\/profiles\/(?<profileId>[^/]+)\/history$/, operation: 'profile.history', permission: 'profile.read' },
+  { method: 'GET', pattern: /^\/api\/v1\/executors$/, operation: 'executor.list', permission: 'profile.read' },
   { method: 'GET', pattern: /^\/api\/v1\/issues$/, operation: 'issue.list', permission: 'issue.read' },
   { method: 'POST', pattern: /^\/api\/v1\/issues$/, operation: 'issue.create', permission: 'issue.create', created: true, idempotent: true },
   { method: 'GET', pattern: /^\/api\/v1\/issues\/(?<issueId>[^/]+)$/, operation: 'issue.get', permission: 'issue.read' },
@@ -87,7 +92,8 @@ export function errorResponse(error: unknown): { status: number; body: unknown }
   }
   if (error instanceof DomainError) {
     const status = error.code === 'not_found' ? 404 : error.code === 'forbidden' ? 403 :
-      ['version_conflict', 'idempotency_conflict', 'conflict', 'late_result'].includes(error.code) ? 409 : 400
+      error.code === 'project_denied' ? 403 :
+      ['version_conflict', 'idempotency_conflict', 'conflict', 'late_result', 'project_busy', 'project_archived'].includes(error.code) ? 409 : 400
     return { status, body: { error: { code: error.code, message: error.message, details: error.details } } }
   }
   if (error instanceof WorkspaceError) {
@@ -101,7 +107,7 @@ export async function handleHttpApi(
   req: IncomingMessage,
   res: ServerResponse,
   auth: AuthStore,
-  app: LachesisApplication,
+  app: AllmindApplication,
   tools: AgentTools,
   onError: (error: unknown) => void,
 ): Promise<void> {

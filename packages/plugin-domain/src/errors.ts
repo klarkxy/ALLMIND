@@ -24,4 +24,8 @@ export const ErrorCode = {
   forbidden: 'forbidden',
   conflict: 'conflict',
   diskCapacity: 'disk_capacity',
+  projectBusy: 'project_busy',
+  projectArchived: 'project_archived',
+  projectDenied: 'project_denied',
+  invalidReference: 'invalid_reference',
 } as const

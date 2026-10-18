@@ -19,7 +19,7 @@ export async function requireNativeWindowsJob(): Promise<void> {
     const { loadWin32ProcessBindings, probeCurrentTokenJobSupport } = await import('@deepseek-ai/dsh-win32-process')
     probeCurrentTokenJobSupport(loadWin32ProcessBindings())
   } catch (error) {
-    throw new Error('Lachesis requires native Windows Job containment for safe Run recovery', { cause: error })
+    throw new Error('ALLMIND requires native Windows Job containment for safe Run recovery', { cause: error })
   }
 }
 

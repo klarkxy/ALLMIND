@@ -16,7 +16,7 @@ export interface Config {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Isolated run workspaces and immutable deliveries. */
-    'lachesis.workspace': Workspace
+    'allmind.workspace': Workspace
   }
 }
 
@@ -29,7 +29,7 @@ declare module '@deepseek-ai/cordis' {
  * would stop excluding each other and could prepare into one project
  * concurrently.
  */
-export class LachesisWorkspace extends Service {
+export class AllmindWorkspace extends Service {
   static inject: string[] = []
   static Config: z<Config> = z.object({
     dataRoot: z.string().required(),
@@ -38,12 +38,12 @@ export class LachesisWorkspace extends Service {
   })
 
   constructor(ctx: Context, config: Config) {
-    super(ctx, 'lachesisWorkspace')
-    this.ctx.provide('lachesis.workspace', new Workspace({
+    super(ctx, 'allmindWorkspace')
+    this.ctx.provide('allmind.workspace', new Workspace({
       storeRoot: config.storeRoot ? resolve(config.storeRoot) : join(resolve(config.dataRoot), 'artifacts'),
       ...(config.gitBin ? { gitBin: config.gitBin } : {}),
     }))
   }
 }
 
-export default LachesisWorkspace
+export default AllmindWorkspace

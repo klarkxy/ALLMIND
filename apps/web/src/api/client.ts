@@ -5,8 +5,8 @@
  * - 列表响应兼容数组与 { items, nextCursor } 两种形状（契约两处表述不一致，见交付报告）。
  */
 import type { Page } from './types'
-import type { ExecutionBoundaryMode, ProfileCapabilities } from '@lachesis/contracts'
-export type { ProfileCapabilities } from '@lachesis/contracts'
+import type { ExecutionBoundaryMode, ProfileCapabilities } from '@allmind/contracts'
+export type { ProfileCapabilities } from '@allmind/contracts'
 
 export class ApiError extends Error {
   readonly code: string
@@ -22,7 +22,7 @@ export class ApiError extends Error {
   }
 }
 
-/** 版本冲突（陈旧 expectedIssueVersion / expectedRevision）。 */
+/** 版本冲突（陈旧 expectedIssueVersion / expectedVersion）。 */
 export function isConflict(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 409
 }
@@ -66,7 +66,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
   } catch {
-    throw new ApiError(0, 'network_error', '无法连接 Lachesis 服务。请确认服务已启动后重试。')
+    throw new ApiError(0, 'network_error', '无法连接 ALLMIND 服务。请确认服务已启动后重试。')
   }
 
   let payload: unknown = null
@@ -235,10 +235,10 @@ export const profilesApi = {
       method: 'POST', body: { providerRef, modelId, harnessId, configJson },
     })
   },
-  update(id: Id, patch: Partial<CreateProfileInput> & { disabled?: boolean }, expectedRevision: number): Promise<Profile> {
+  update(id: Id, patch: Partial<CreateProfileInput> & { disabled?: boolean }, expectedVersion: number): Promise<Profile> {
     return api<Profile>(`/profiles/${encodeURIComponent(id)}`, {
       method: 'PATCH',
-      body: { ...patch, expectedRevision },
+      body: { ...patch, expectedVersion },
     })
   },
   async history(id: Id): Promise<ProfileHistoryEntry[]> {

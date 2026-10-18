@@ -1,4 +1,4 @@
-import type { IssueReference } from '@lachesis/contracts'
+import type { IssueReference } from '@allmind/contracts'
 import type { DomainService } from './service.ts'
 import { DomainError, ErrorCode } from './errors.ts'
 

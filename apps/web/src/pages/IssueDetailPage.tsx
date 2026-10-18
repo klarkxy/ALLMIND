@@ -1084,7 +1084,7 @@ function AppliedPanel({
       ) : (
         <>
           <p className="muted small">
-            交付还没有标记为已应用。Lachesis 不写项目文件——由主代理应用交付后在这里标记
+            交付还没有标记为已应用。ALLMIND 不写项目文件——由主代理应用交付后在这里标记
             {project?.kind === 'git' ? '，并提供目标分支上的提交。' : '。'}
           </p>
           {canMark ? (

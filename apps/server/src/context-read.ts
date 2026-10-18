@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { buildIssueContext, type DomainService } from '@lachesis/plugin-domain'
-import { ApplicationError } from '@lachesis/plugin-scheduler'
+import { buildIssueContext, type DomainService } from '@allmind/plugin-domain'
+import { ApplicationError } from '@allmind/plugin-scheduler'
 
 export function searchIssueSummaries(domain: DomainService, projectId: string, input: Record<string, unknown>) {
   const page = domain.listIssues({ projectId, query: String(input.query ?? ''),

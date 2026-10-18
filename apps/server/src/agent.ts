@@ -1,12 +1,11 @@
-import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { AGENT_TOOLS } from '@lachesis/contracts/agent-tools'
-import type { Issue, Project } from '@lachesis/contracts'
-import type { IssueComment, IssueDetail } from '@lachesis/plugin-domain'
+import { AGENT_TOOLS } from '@allmind/contracts/agent-tools'
+import type { Issue, PermissionContext, Profile, Project, RunSummary, SchedulerSnapshot } from '@allmind/contracts'
+import type { IssueComment, IssueDetail } from '@allmind/plugin-domain'
 import { ZodError } from 'zod'
-import { ApplicationError, type LachesisApplication } from './application.js'
+import { ApplicationError, type AllmindApplication } from './application.js'
 import type { Actor as AuthActor } from './auth.js'
 
 const DONE: ReadonlySet<string> = new Set(['awaiting_review', 'accepted', 'failed', 'cancelled', 'recovery_required'])
@@ -30,8 +29,16 @@ export interface AgentStatus {
       text: string
       options: string[] | undefined
       optionLabels: Record<string, string> | undefined
+      /** Full permission detail for escalated approvals; no transcript lookup needed. */
+      context: PermissionContext | undefined
     }>
   }>
+  /** Dispatch decision reason for queued/blocked issues; null otherwise. */
+  blocker: { reason: string; detail: string } | null
+  /** Classified failure for failed/recovery_required issues; null otherwise. */
+  failure: { category: string; retryable: boolean; nextAction: string; diagnostic: string | null } | null
+  nextActions: string[]
+  run: RunSummary | null
 }
 
 /**
@@ -40,10 +47,10 @@ export interface AgentStatus {
  * scope and permission guards and all domain logic stay in one place.
  */
 export class AgentTools {
-  constructor(private readonly app: LachesisApplication) {}
+  constructor(private readonly app: AllmindApplication) {}
 
-  private invoke(operation: string, input: Record<string, unknown>, actor: AuthActor, idempotencyKey: string | null = null): Promise<unknown> {
-    return this.app.invoke(operation, input, { actor, idempotencyKey })
+  private invoke(operation: string, input: Record<string, unknown>, actor: AuthActor, idempotencyKey: string | null = null, idempotencyBody?: unknown): Promise<unknown> {
+    return this.app.invoke(operation, input, { actor, idempotencyKey, ...(idempotencyBody !== undefined ? { idempotencyBody } : {}) })
   }
 
   private async detail(actor: AuthActor, issueId: string): Promise<IssueDetail> {
@@ -67,12 +74,14 @@ export class AgentTools {
     switch (tool.name) {
       case 'list_projects': {
         const page = await this.invoke('project.list', {}, actor) as { items: Project[] }
-        return { items: page.items.map(({ id, name, kind, rootPath, targetBranch }) => ({ id, name, kind, rootPath, targetBranch })) }
+        return { items: page.items.map(({ id, name, kind, rootPath, targetBranch, version, archivedAt }) =>
+          ({ id, name, kind, rootPath, targetBranch, version, archivedAt })) }
       }
       case 'list_profiles': {
         const page = await this.invoke('profile.list', {}, actor) as { items: Array<Record<string, unknown>> }
-        return { items: page.items.map(({ id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision }) =>
-          ({ id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision })) }
+        return { items: page.items.map(({ id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision, version }) =>
+          ({ id, name, harnessId, providerRef, modelId, reasoningEffort, disabled, revision, version,
+            lastCheck: this.app.profileCheck(id as string) })) }
       }
       case 'dispatch': return this.dispatch(input, actor)
       case 'search_issues': return this.invoke('issue.search', input, actor)
@@ -83,7 +92,7 @@ export class AgentTools {
       case 'get_transcript': return this.getTranscript(input, actor)
       case 'answer': return this.answer(input, actor)
       case 'send': {
-        const comment = await this.invoke('issue.comment', { issueId: input.issueId, text: input.text }, actor) as IssueComment
+        const comment = await this.invoke('issue.comment', { issueId: input.issueId, text: input.text }, actor, input.requestId as string) as IssueComment
         return { commentId: comment.id }
       }
       case 'rework': return this.rework(input, actor)
@@ -95,7 +104,108 @@ export class AgentTools {
         return this.invoke('issue.cancel',
           { issueId: issue.id, expectedIssueVersion: input.expectedVersion ?? issue.version }, actor)
       }
+      case 'get_project': return this.invoke('project.detail', { projectId: input.projectId }, actor)
+      case 'inspect_project_target': return this.invoke('project.inspect', input, actor)
+      case 'create_project': {
+        const { requestId, ...body } = input
+        return this.invoke('project.create', body, actor, requestId as string, input)
+      }
+      case 'update_project': return this.invoke('project.update', input, actor)
+      case 'set_project_dispatch': return this.invoke('project.pause', input, actor)
+      case 'archive_project': return this.invoke('project.archive', input, actor)
+      case 'check_project_environment': return this.checkEnvironment(input, actor)
+      case 'get_profile': return this.invoke('profile.detail', { profileId: input.profileId }, actor)
+      case 'create_profile': return this.createProfile(input, actor)
+      case 'update_profile': return this.updateProfile(input, actor)
+      case 'copy_profile': {
+        const { requestId, ...body } = input
+        return this.invoke('profile.copy', body, actor, requestId as string, input)
+      }
+      case 'list_executors': return this.invoke('executor.list', input, actor)
+      case 'probe_executor': return this.invoke('executor.probe', input, actor)
+      case 'check_profile': return this.invoke('profile.check', input, actor)
+      case 'get_scheduler': return this.invoke('scheduler.get', input, actor)
+      case 'update_scheduler': return this.updateScheduler(input, actor)
+      case 'status': return this.invoke('issue.work', input, actor)
+      case 'get_delivery_file': return this.getDeliveryFile(input, actor)
     }
+  }
+
+  private async getDeliveryFile(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const detail = await this.detail(actor, input.issueId as string)
+    return this.app.deliveryFile(actor, detail.issue.id,
+      (input.deliveryId as string | undefined) ?? null, input.path as string,
+      input.encoding === 'base64' ? 'base64' : 'utf8')
+  }
+
+  private async checkEnvironment(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const detail = await this.invoke('project.detail', { projectId: input.projectId }, actor) as { dispatch: { version: number } }
+    return this.invoke('project.readiness', {
+      projectId: input.projectId,
+      expectedVersion: detail.dispatch.version,
+      ...(input.profileId !== undefined ? { profileId: input.profileId } : {}),
+    }, actor)
+  }
+
+  private async createProfile(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const config: Record<string, unknown> = {}
+    if (input.command !== undefined) config.command = input.command
+    if (input.maxAccessMode !== undefined) config.maxAccessMode = input.maxAccessMode
+    if (input.maxAttendance !== undefined) config.maxAttendance = input.maxAttendance
+    const body: Record<string, unknown> = {
+      name: input.name,
+      avatarPresetId: input.avatarPresetId,
+      harnessId: input.harnessId,
+      configJson: JSON.stringify(config),
+    }
+    for (const key of ['modelId', 'providerRef', 'reasoningEffort'] as const) {
+      if (input[key] !== undefined) body[key] = input[key]
+    }
+    return this.invoke('profile.create', body, actor, input.requestId as string, input)
+  }
+
+  private async updateProfile(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    const { profile } = await this.invoke('profile.detail', { profileId: input.profileId }, actor) as { profile: Profile }
+    const config = JSON.parse(profile.configJson) as Record<string, unknown>
+    for (const key of ['command', 'maxAccessMode', 'maxAttendance'] as const) {
+      if (input[key] === undefined) continue
+      if (input[key] === null) delete config[key]
+      else config[key] = input[key]
+    }
+    const body: Record<string, unknown> = {
+      profileId: profile.id,
+      expectedVersion: input.expectedVersion,
+      configJson: JSON.stringify(config),
+    }
+    for (const key of ['name', 'avatarPresetId', 'harnessId', 'providerRef', 'modelId', 'reasoningEffort', 'disabled'] as const) {
+      if (input[key] !== undefined) body[key] = input[key]
+    }
+    return this.invoke('profile.update', body, actor)
+  }
+
+  private async updateScheduler(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
+    // The settings read needs a project scope tokens never legitimately hold
+    // here; fail manager-gating first so denials report permission_denied.
+    if (actor.kind !== 'browser' && actor.kind !== 'agent') {
+      throw new ApplicationError('permission_denied', 403, 'Only the local operator or the local main agent can change service capacity')
+    }
+    const snapshot = await this.invoke('scheduler.get', {}, actor) as SchedulerSnapshot
+    const profileLimits = { ...snapshot.settings.profileLimits }
+    const providerLimits = { ...snapshot.settings.providerLimits }
+    for (const [key, value] of Object.entries(input.profileLimits ?? {}) as Array<[string, number | null]>) {
+      if (value === null) delete profileLimits[key]
+      else profileLimits[key] = value
+    }
+    for (const [key, value] of Object.entries(input.providerLimits ?? {}) as Array<[string, number | null]>) {
+      if (value === null) delete providerLimits[key]
+      else providerLimits[key] = value
+    }
+    return this.invoke('scheduler.update', {
+      expectedVersion: input.expectedVersion,
+      globalMaxActive: input.globalMaxActive ?? snapshot.settings.globalMaxActive,
+      profileLimits,
+      providerLimits,
+    }, actor)
   }
 
   private async dispatch(input: Record<string, unknown>, actor: AuthActor): Promise<unknown> {
@@ -146,6 +256,7 @@ export class AgentTools {
   private snapshot(detail: IssueDetail): AgentStatus {
     const issue = detail.issue
     const latest = detail.deliveries.at(-1) ?? null
+    const work = this.app.workItem(issue)
     return {
       issueId: issue.id,
       title: issue.title,
@@ -164,8 +275,13 @@ export class AgentTools {
         runId: question.runId,
         items: question.questions.map((item) => ({
           id: item.id, text: item.text, options: item.options, optionLabels: item.optionLabels,
+          context: item.context,
         })),
       })),
+      blocker: work.blocker,
+      failure: work.failure,
+      nextActions: work.nextActions,
+      run: work.run,
     }
   }
 
@@ -297,6 +413,6 @@ export class AgentTools {
       score: input.score,
       ...(typeof input.comment === 'string' ? { comment: input.comment } : {}),
       expectedIssueVersion: input.expectedVersion ?? issue.version,
-    }, actor, randomUUID())
+    }, actor, input.requestId as string, input)
   }
 }

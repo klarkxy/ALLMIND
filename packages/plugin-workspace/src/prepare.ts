@@ -611,7 +611,7 @@ function addBytes(...parts: number[]): number {
 }
 
 async function pinBase(tool: GitTool, bare: string, commit: string): Promise<void> {
-  const ref = `refs/lachesis/bases/${commit}`
+  const ref = `refs/allmind/bases/${commit}`
   const current = await refTarget(tool, bare, ref)
   if (current === commit) return
   if (current) throw new WorkspaceError('store_corrupt', `Base pin ${ref} points at a different commit`)

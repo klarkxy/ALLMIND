@@ -11,6 +11,7 @@ import { SchedulerFeed } from '@/components/SchedulerFeed'
 import { useToast } from '@/components/Toast'
 import { EmptyState, LoadingBlock } from '@/components/ui'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useSchedulerSnapshot } from '@/lib/useScheduler'
 import { IssuesPage } from '@/pages/IssuesPage'
@@ -22,7 +23,8 @@ import { ProfilesPage } from '@/pages/ProfilesPage'
 import { ProfileDetailPage } from '@/pages/ProfileDetailPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 
-const FEED_KEY = 'lachesis.feedCollapsed'
+const FEED_KEY = 'allmind.feedCollapsed'
+const NARROW_LAYOUT = '(max-width: 1023px)'
 
 /** 看板图标徽标 = 「需要你」的任务数（由全局调度决策推导，不受分页影响）。 */
 const ATTENTION_REASONS: ReadonlySet<DispatchReason> = new Set(['needs_input', 'review', 'failed', 'recovery'])
@@ -33,6 +35,8 @@ function Shell() {
   const toast = useToast()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_LAYOUT).matches)
+  const [mobileFeedOpen, setMobileFeedOpen] = useState(false)
   const [feedOpen, setFeedOpen] = useState(() => {
     try {
       return localStorage.getItem(FEED_KEY) !== '1'
@@ -45,6 +49,10 @@ function Shell() {
   const needsYou = snapshot.data?.value.decisions.filter((decision) => ATTENTION_REASONS.has(decision.reason)).length ?? 0
 
   function toggleFeed() {
+    if (narrow) {
+      setMobileFeedOpen((open) => !open)
+      return
+    }
     setFeedOpen((open) => {
       try {
         localStorage.setItem(FEED_KEY, open ? '1' : '0')
@@ -54,6 +62,18 @@ function Shell() {
       return !open
     })
   }
+
+  useEffect(() => {
+    const media = window.matchMedia(NARROW_LAYOUT)
+    const update = () => {
+      setNarrow(media.matches)
+      setMobileFeedOpen(false)
+    }
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+
+  useEffect(() => { setMobileFeedOpen(false) }, [location.pathname, location.search])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -73,19 +93,36 @@ function Shell() {
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
       <IconRail
         needsYou={needsYou}
-        feedOpen={feedOpen}
+        feedOpen={narrow ? mobileFeedOpen : feedOpen}
+        feedPanelId={narrow ? 'scheduler-feed-mobile' : 'scheduler-feed'}
         onPalette={() => setPaletteOpen(true)}
         onCreate={() => setCreateOpen(true)}
         onToggleFeed={toggleFeed}
       />
-      <motion.div
+      {!narrow ? <motion.div
+        id="scheduler-feed"
         className="h-full shrink-0 overflow-hidden"
         initial={false}
         animate={{ width: feedOpen ? 380 : 0 }}
         transition={{ type: 'spring', stiffness: 380, damping: 36 }}
       >
-        <SchedulerFeed onCollapse={toggleFeed} onCreate={() => setCreateOpen(true)} />
-      </motion.div>
+        {feedOpen ? <SchedulerFeed onCollapse={toggleFeed} onCreate={() => setCreateOpen(true)} /> : null}
+      </motion.div> : null}
+      <Dialog open={narrow && mobileFeedOpen} onOpenChange={setMobileFeedOpen}>
+        <DialogContent
+          id="scheduler-feed-mobile"
+          className="h-[90dvh] max-w-[380px] overflow-hidden p-0"
+          showCloseButton={false}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            document.getElementById('scheduler-feed-toggle')?.focus()
+          }}
+        >
+          <DialogTitle className="sr-only">调度动态</DialogTitle>
+          <DialogDescription className="sr-only">查看任务事件与调度决策。</DialogDescription>
+          <SchedulerFeed onCollapse={() => setMobileFeedOpen(false)} onCreate={() => { setMobileFeedOpen(false); setCreateOpen(true) }} />
+        </DialogContent>
+      </Dialog>
       <motion.main
         key={section}
         id="main"
@@ -150,7 +187,7 @@ export default function App() {
         if (error instanceof ApiError && error.status === 0) {
           setSession('unreachable')
         } else {
-          setDenial(error instanceof ApiError ? error.message : '无法访问本机 Lachesis 服务。')
+          setDenial(error instanceof ApiError ? error.message : '无法访问本机 ALLMIND 服务。')
           setSession('denied')
         }
       })
@@ -161,7 +198,7 @@ export default function App() {
   if (session === 'checking') {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
-        <LoadingBlock label="正在连接 Lachesis 服务…" />
+        <LoadingBlock label="正在连接 ALLMIND 服务…" />
       </div>
     )
   }
@@ -170,7 +207,7 @@ export default function App() {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <EmptyState
-          title="无法连接 Lachesis 服务"
+          title="无法连接 ALLMIND 服务"
           hint="请确认服务已在本机启动后重试。"
           action={
             <Button variant="secondary" onClick={probe}>

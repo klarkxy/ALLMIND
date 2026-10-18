@@ -24,7 +24,7 @@ function pidAlive(pid: number): boolean {
  * worker through a helper, so containment is proved by ancestry, not by one
  * PID edge.
  */
-function ancestorsOf(pid: number): number[] {
+function ancestorsOf(pid: number, rootPid: number): number[] {
   const chain: number[] = []
   let current = pid
   for (let depth = 0; depth < 16; depth += 1) {
@@ -40,6 +40,9 @@ function ancestorsOf(pid: number): number[] {
     const parsed = Number(stdout.trim())
     if (!Number.isInteger(parsed) || parsed <= 0 || parsed === 4) break
     chain.push(parsed)
+    // Only the fixture's ancestry is relevant; querying the surrounding test
+    // host can exhaust the deadline before the crash behavior is exercised.
+    if (parsed === rootPid) break
     current = parsed
   }
   return chain
@@ -85,7 +88,7 @@ test('refuses the user ~/.dsh home', async () => {
 })
 
 test('child stderr is redacted and stdout stays the ACP pipe', { timeout: 20_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-log-')
+  const workspace = await makeWorkspace('allmind-log-')
   t.after(workspace.cleanup)
   await withExecutor(async (executor) => {
     const handle = await executor.start({
@@ -106,7 +109,7 @@ test('child stderr is redacted and stdout stays the ACP pipe', { timeout: 20_000
 })
 
 test('closeAll reaps workers; optional Job descendant is observed', { timeout: 40_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-job-')
+  const workspace = await makeWorkspace('allmind-job-')
   t.after(workspace.cleanup)
   const executor = createDshAcpExecutor({ bindProcessExit: false })
   try {
@@ -137,7 +140,7 @@ test('closeAll reaps workers; optional Job descendant is observed', { timeout: 4
 test('Windows native Job stops worker and descendant after an ungraceful runtime-parent crash', {
   timeout: 25_000, skip: process.platform !== 'win32',
 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-parent-crash-')
+  const workspace = await makeWorkspace('allmind-parent-crash-')
   const parent = spawn(process.execPath, [
     '--experimental-strip-types', fileURLToPath(new URL('./fixtures/crash-parent.mjs', import.meta.url)),
     workspace.cwd, workspace.dshHome,
@@ -163,7 +166,8 @@ test('Windows native Job stops worker and descendant after an ungraceful runtime
     // The worker is launched inside the Job range by the native runner. Without
     // an outer wrap the runner may be its direct parent, so assert the chain
     // rather than one direct-parent edge.
-    const chain = ancestorsOf(agentPid)
+    assert.ok(parent.pid)
+    const chain = ancestorsOf(agentPid, parent.pid)
     t.diagnostic(`workerAncestry=${JSON.stringify([agentPid, ...chain])} jobRunner=${runnerPid}`)
     assert.ok(chain.includes(runnerPid),
       `the native Job runner ${runnerPid} must be an ancestor of the worker, saw ${JSON.stringify(chain)}`)

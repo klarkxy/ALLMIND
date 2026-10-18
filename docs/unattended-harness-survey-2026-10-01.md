@@ -2,11 +2,11 @@
 
 状态：研究记录，2026-10-01。不是施工决定，也没有改产品代码。外部仓库的 `pushed_at`、星标和许可证来自当日 `gh api`；文档页用当时打开的原文。文中单独标出「推测」的句子没有打开对应源码或官方页。
 
-讨论分三段：同类产品怎样做无人值守；Lachesis 还有没有必要继续做；本仓库执行链上，第二套 harness 或无人值守会先断在哪里。最后一节是当日在本机补跑的无模型沙箱预检。
+讨论分三段：同类产品怎样做无人值守；ALLMIND 还有没有必要继续做；本仓库执行链上，第二套 harness 或无人值守会先断在哪里。最后一节是当日在本机补跑的无模型沙箱预检。
 
-## Lachesis 已经定下的边界
+## ALLMIND 已经定下的边界
 
-Lachesis 是本机工单与交付工作台，Windows 优先。外部主代理或操作者提交工单，调度器并行跑编码代理。一个 Run 使用隔离工作区；结果冻结为交付；人验收之后做三方合并和项目验证；只有显式 apply 才写目标。Git 仓库和普通目录都支持。Profile 不存凭据。全局并发默认 4。崩溃进程树用 Windows Job 回收。数据在 `.lachesis/`。
+ALLMIND 是本机工单与交付工作台，Windows 优先。外部主代理或操作者提交工单，调度器并行跑编码代理。一个 Run 使用隔离工作区；结果冻结为交付；人验收之后做三方合并和项目验证；只有显式 apply 才写目标。Git 仓库和普通目录都支持。Profile 不存凭据。全局并发默认 4。崩溃进程树用 Windows Job 回收。数据在 `.allmind/`。
 
 当前执行器只有 DeepSeek Harness（dsh `0.1.7-alpha.2`），经 ACP stdio JSON-RPC 连接。ACP SDK 为 `@agentclientprotocol/sdk` `1.4.0`。计划中的 harness 包括 Claude Code、Codex、Gemini CLI、OpenCode 等，代码里还没有第二套适配器。
 
@@ -34,7 +34,7 @@ ACP 请求里适配器只保留 `toolCallId` 和选项的 `optionId`、`name`、
 
 预检只加载固定的沙箱、文件和命令后端，不加载模型或凭据插件。自定义 profile 对工具实现的覆盖不在这次检查的证明范围内。
 
-凭据路径：dsh 子进程清掉环境里形状像凭据的变量；只有 `OCG_GATEWAY_KEY` 被显式转发，且不得写入 Profile、工单、日志或文档。这不是凭据代理。Git 调用带 `GIT_TERMINAL_PROMPT=0`，Lachesis 自己的提交关闭 `commit.gpgsign`。Apply 的快进使用操作者仓库的现有登录，凭据留在主机上。
+凭据路径：dsh 子进程清掉环境里形状像凭据的变量；只有 `OCG_GATEWAY_KEY` 被显式转发，且不得写入 Profile、工单、日志或文档。这不是凭据代理。Git 调用带 `GIT_TERMINAL_PROMPT=0`，ALLMIND 自己的提交关闭 `commit.gpgsign`。Apply 的快进使用操作者仓库的现有登录，凭据留在主机上。
 
 ### 挂接 harness
 
@@ -42,15 +42,15 @@ ACP 请求里适配器只保留 `toolCallId` 和选项的 `optionId`、`name`、
 
 握手固定调用 `session/set_config_option`。配置 id 是 dsh 的 `model` 和 `reasoning_effort`，模型值必须是 JSON `[provider, model]`。子进程环境总会写入该 Run 自己的 `DSH_HOME`。每个 Run 从服务数据目录复制 `dsh/cordis.patch.yml` 到 `run-homes/<runId>`。
 
-`@lachesis/workspace` 的准备、冻结、合并和应用不关心文件是谁写的。
+`@allmind/workspace` 的准备、冻结、合并和应用不关心文件是谁写的。
 
 ### 失败、取消、验收、合并
 
 `rangeExited` 只在托管范围成功 dispose 之后为真。退出无法确认时，工单持久保持待恢复，重启也不解除。公共 SubprocessHandle 没有可持久化的范围身份；无名 Windows Job 不能重开。不能用 PID 消失或操作者勾选伪造退出确认。只有确认退出的未完成 Run 才能冻结检查点并显式接续。
 
-取消是 ACP `session/cancel` 加上范围关闭。prompt 结束不是验收。冻结要求工人退出证明，空证明是 `worker_unproven`。返工从上一份冻结交付播种，并可写入 `.dsh/lachesis-verification.json`（清单排除该目录）。
+取消是 ACP `session/cancel` 加上范围关闭。prompt 结束不是验收。冻结要求工人退出证明，空证明是 `worker_unproven`。返工从上一份冻结交付播种，并可写入 `.dsh/allmind-verification.json`（清单排除该目录）。
 
-集成使用独立 worktree 和真实 `git merge`。文本上干净的合并仍跑 `verificationCommand`。Git apply 要求 HEAD 仍是 `expectedTarget` 且工作树干净，旧 HEAD 记在 `refs/lachesis/rollback/<id>`。普通目录要求每个被碰路径的当前哈希等于集成时的 “ours”；先备份再写 jsonl；外部改动不覆盖。应用后验证失败则回滚，恢复失败则为 `recovery_required`。`expectedTarget` 不一致是预检失败，不会静默应用。
+集成使用独立 worktree 和真实 `git merge`。文本上干净的合并仍跑 `verificationCommand`。Git apply 要求 HEAD 仍是 `expectedTarget` 且工作树干净，旧 HEAD 记在 `refs/allmind/rollback/<id>`。普通目录要求每个被碰路径的当前哈希等于集成时的 “ours”；先备份再写 jsonl；外部改动不覆盖。应用后验证失败则回滚，恢复失败则为 `recovery_required`。`expectedTarget` 不一致是预检失败，不会静默应用。
 
 ## 同类产品
 
@@ -138,7 +138,7 @@ OpenCode（opencode.ai/docs/permissions，2026-09-29）：allow / ask / deny。`
 
 | 产品 | 权限 | 隔离 | 多 harness | 交付 |
 | --- | --- | --- | --- | --- |
-| Lachesis | 编排器收 ACP 请求，正式 Run 人工 `defer` | Git worktree 或目录快照；dsh workspace-write 预检；Windows Job。预检不覆盖 profile 工具替换 | 仅 dsh ACP。`command` 是测试缝 | 冻结、人验收、三方合并、验证、显式 apply。支持非 Git 目录 |
+| ALLMIND | 编排器收 ACP 请求，正式 Run 人工 `defer` | Git worktree 或目录快照；dsh workspace-write 预检；Windows Job。预检不覆盖 profile 工具替换 | 仅 dsh ACP。`command` 是测试缝 | 冻结、人验收、三方合并、验证、显式 apply。支持非 Git 目录 |
 | Omnigent | 会话 / spec / 服务器的 ALLOW、DENY、ASK | Linux bwrap、macOS seatbelt；Windows 只有 Job。凭据代理已实现，原生 Windows 无 L7 代理 | SDK；原生 CLI 是 tmux/PTY | Polly 并行 worktree 未核 YAML |
 | Superset | 捆绑脚本直接带各家 yolo/bypass | 每工作区一个 worktree。文档说明不是进程或凭据沙箱 | PTY CLI，不走 ACP。无 Windows | 分支和 PR |
 | Vibe Kanban | 默认 Auto；文档 DEFAULT 仍是 yolo；另有 ACP 执行器 | worktree。进程用 tokio 启动 | 每家一个执行器，含 ACP | PR/rebase。直接合并在目标被检出时会静默失败 |
@@ -153,7 +153,7 @@ OpenCode（opencode.ai/docs/permissions，2026-09-29）：allow / ask / deny。`
 
 ## 还有没有必要继续做
 
-有。重叠产品覆盖的是并行代理加 diff/PR。Lachesis 的交付状态机是另一件事：外部工单、冻结、人验收、三方合并、验证、显式 apply、Git 与普通目录、评价归到具体 Run 和 Profile 修订。
+有。重叠产品覆盖的是并行代理加 diff/PR。ALLMIND 的交付状态机是另一件事：外部工单、冻结、人验收、三方合并、验证、显式 apply、Git 与普通目录、评价归到具体 Run 和 Profile 修订。
 
 不值得重做的是代理 IDE、各家 yolo 旗标，以及又一套 worktree 记账。如果目标收成「Mac 上的 CLI worktree 加 PR」，现有产品已经够用。
 
@@ -161,7 +161,7 @@ OpenCode（opencode.ai/docs/permissions，2026-09-29）：allow / ask / deny。`
 
 契约里「普通用户没有原生成功证据」对当前这个身份已经过时。当日在仓库里跑了 `packages/runtime` 的无模型探针：
 
-`pnpm --filter @lachesis/runtime exec node --test --experimental-strip-types --test-concurrency=1 --test-name-pattern "installed pinned" ./test/readiness.test.ts`
+`pnpm --filter @allmind/runtime exec node --test --experimental-strip-types --test-concurrency=1 --test-name-pattern "installed pinned" ./test/readiness.test.ts`
 
 退出码 0，约 1.5 秒，诊断输出 `{"ready":true,"code":null,"diagnostic":null}`。测试名是 “installed pinned dsh tool backends either execute confined writes or report an actual environment denial, without a model”。它调用真实的 `checkToolReadiness`，没有注入假后端。
 
@@ -169,7 +169,7 @@ OpenCode（opencode.ai/docs/permissions，2026-09-29）：allow / ask / deny。`
 
 它没有证明工作区以外的写入会被拒绝，没有证明网络隔离，没有证明真实 agent 回合使用同一套后端。预检不加载 ACP profile 的工具插件。没有启动模型，也没有改仓库。受限身份下的 Win32 5 记录仍然是当时那次身份的事实，不能用这次成功擦掉。
 
-## 对 Lachesis 有用的做法
+## 对 ALLMIND 有用的做法
 
 1. 权限在编排器里经 ACP（或各厂商自己的控制协议）回答。可参考 acpx：默认只自动放行读；非交互时拒绝或失败；按工具的拒绝先于放行；需要升级给人的请求单独标出；一轮全部被拒时以明确退出码结束；取消使迟到批准失效。yolo 只作为显式的危险配置。OpenCode 那种 deny 在 auto 下仍然有效，值得保留。固定选项的用户提问必须失败，不能自动答。优先 ACP 或厂商控制协议，不用 PTY 按键。
 

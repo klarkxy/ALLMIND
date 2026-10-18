@@ -1,5 +1,5 @@
 {
-  "name": "lachesis",
+  "name": "allmind",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -10,10 +10,10 @@
   "scripts": {
     "build": "pnpm -r --if-present build",
     "check": "pnpm -r --if-present check",
-    "test": "pnpm -r --if-present test",
+    "test": "pnpm -r --workspace-concurrency=1 --if-present test",
     "dev": "node scripts/start.mjs",
     "start": "node scripts/start.mjs",
-    "lachesis": "node apps/cli/dist/main.js"
+    "allmind": "node apps/cli/dist/main.js"
   },
   "dependencies": {
     "@deepseek-ai/dsh": "0.1.7-alpha.2",

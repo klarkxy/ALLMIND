@@ -10,7 +10,7 @@ test('pinned dsh 0.1.7-alpha.2 ACP CLI starts without making a model call', asyn
   const dshBin = join(runtimePackageRoot(), 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   assert.ok(existsSync(dshBin), 'the runtime package must carry the pinned dsh CLI')
   const host = new SubprocessHost()
-  const home = mkdtempSync(join(tmpdir(), 'lachesis-dsh-cli-'))
+  const home = mkdtempSync(join(tmpdir(), 'allmind-dsh-cli-'))
   await host.start()
   try {
     const child = host.spawn({

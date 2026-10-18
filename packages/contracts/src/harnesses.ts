@@ -8,13 +8,16 @@ export interface HarnessDefinition {
   fallbackCommands?: readonly (readonly string[])[]
   /** Command-line protocols have fixed choices; ACP discovers them per model. */
   effortValues?: readonly string[]
+  /** Arguments that print the CLI version, default ['--version']. */
+  versionArgs?: readonly string[]
 }
 
 export const DEFAULT_HARNESS_ID = 'dsh-acp-0.1.7'
 export const CLI_ADAPTER_VERSION = '1'
 export const HARNESSES: readonly HarnessDefinition[] = [
   { id: DEFAULT_HARNESS_ID, agent: 'dsh', name: 'DeepSeek Harness', protocol: 'dsh', command: [] },
-  { id: 'grok-acp', agent: 'grok', name: 'Grok Build', protocol: 'acp', command: ['grok', '--no-auto-update', 'agent', '--no-leader', 'stdio'] },
+  { id: 'grok-acp', agent: 'grok', name: 'Grok Build', protocol: 'acp', command: ['grok', '--no-auto-update', 'agent', '--no-leader', 'stdio'],
+    versionArgs: ['--no-auto-update', '--version'] },
   { id: 'kimi-acp', agent: 'kimi', name: 'Kimi Code', protocol: 'acp', command: ['kimi', 'acp'] },
   { id: 'cursor-acp', agent: 'cursor', name: 'Cursor', protocol: 'acp', command: ['cursor-agent', 'acp'], fallbackCommands: [['agent', 'acp']] },
   { id: 'claude-acp', agent: 'claude', name: 'Claude Code', protocol: 'acp', command: ['claude-agent-acp'], fallbackCommands: [['claude-code-acp']] },

@@ -6,13 +6,13 @@
 
 ## 已确认的阻塞
 
-在 `.lachesis/native-tool-preflight-1791079078278`，固定包内 DSH 0.1.7-alpha.2、私有 Home、原生 ACP 与 OCG mimo-v2.6-flash 均启动成功。原生 `write` 工具写入成功；原生 `pwsh` 工具在执行命令前返回 `SetNamedSecurityInfoW failed (Win32 5): grantWrite(.../box/work)`。没有原生终端输出，也没有以其他工具代替。受管进程范围最终 `rangeExited:true`。
+在 `.allmind/native-tool-preflight-1791079078278`，固定包内 DSH 0.1.7-alpha.2、私有 Home、原生 ACP 与 OCG mimo-v2.6-flash 均启动成功。原生 `write` 工具写入成功；原生 `pwsh` 工具在执行命令前返回 `SetNamedSecurityInfoW failed (Win32 5): grantWrite(.../box/work)`。没有原生终端输出，也没有以其他工具代替。受管进程范围最终 `rangeExited:true`。
 
 外层 ACL restricted token 只得到写入 capability，不能替内层 DSH 建立其 shell 的 workspace/temp ACL。固定 SDK 的 shell 内层需要 caller WRITE_OWNER。给 worker 增加该权限会改变安全边界；不采用。为 workspace 预授予 SID 也不能完整解决内层随机临时目录的授权和撤销，不以继续补权限实现双重包裹。
 
 ## 建议的具体方案
 
-1. 将包内原生 DSH harness 视为受信任的本地运行时，由 Lachesis 的原生 Windows Job 管理完整进程范围、取消和退出证明。保留 stdin/stdout ACP、显式模型路由及所有恢复 fence。
+1. 将包内原生 DSH harness 视为受信任的本地运行时，由 ALLMIND 的原生 Windows Job 管理完整进程范围、取消和退出证明。保留 stdin/stdout ACP、显式模型路由及所有恢复 fence。
 2. DSH 的文件/终端工具继续使用其原生 workspace-write 沙箱。调用工具时由受信任 harness 建立和撤销原生 workspace/temp capability；不禁用工具沙箱，不向工具子进程授予 WRITE_OWNER/DAC。
 3. harness 的 HOME、USERPROFILE、DSH_HOME、AppData、XDG 和 TMP/TEMP/TMPDIR 全部指向 `execution/<id>/{box,tmp}` 私有范围；配置仅来自服务-owned 克隆，不安装到或改写全局 DSH。harness 启动前的 caller ACL 准备仅针对本次新建的私有目录。
 4. 仅 `dsh + workspace-write + trusted-host` 可采用该模式。Windows read-only 与 full 继续在领取前拒绝。运行记录分别描述受信任 harness 的 Job 管理与工具的 partial enforcement，不将工具沙箱写成 harness 的全范围 OS 写入限制。

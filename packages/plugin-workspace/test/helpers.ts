@@ -18,8 +18,8 @@ export async function initGit(dir: string): Promise<Git> {
   await mkdir(dir, { recursive: true })
   const git = new Git('git', dir)
   await git.run(['init', '-b', 'main'])
-  await git.run(['config', 'user.email', 'test@lachesis.local'])
-  await git.run(['config', 'user.name', 'Lachesis Test'])
+  await git.run(['config', 'user.email', 'test@allmind.local'])
+  await git.run(['config', 'user.name', 'ALLMIND Test'])
   await git.run(['config', 'commit.gpgsign', 'false'])
   await git.run(['config', 'core.autocrlf', 'false'])
   return git

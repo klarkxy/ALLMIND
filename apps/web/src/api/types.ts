@@ -1,5 +1,5 @@
 /**
- * 线类型：核心实体直接复用 @lachesis/contracts（只读引用，单一日志源）。
+ * 线类型：核心实体直接复用 @allmind/contracts（只读引用，单一日志源）。
  * 组合响应（IssueDetail 等）在 api-contract.md 中有结构描述但 contracts 未导出，
  * 此处按文档描述补齐，并对不确定字段做防御性处理。
  */
@@ -39,7 +39,7 @@ export type {
   SchedulerSnapshot,
   RunCheckpoint,
   UpdateIssuePlanInput,
-} from '@lachesis/contracts'
+} from '@allmind/contracts'
 
 import type {
   Delivery,
@@ -48,7 +48,7 @@ import type {
   ISODate,
   Issue,
   Run,
-} from '@lachesis/contracts'
+} from '@allmind/contracts'
 
 /** 工单补充说明（POST /issues/:id/comments 的存储记录）。契约未导出形状，按防御性假设。 */
 export interface IssueComment {

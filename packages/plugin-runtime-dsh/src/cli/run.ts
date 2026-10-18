@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RequestPermissionRequest, RequestPermissionResponse, StopReason } from '@agentclientprotocol/sdk'
-import type { HarnessDefinition } from '@lachesis/contracts'
+import type { HarnessDefinition } from '@allmind/contracts'
 import type { SubprocessHandle, SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
 import { connectAcpClient, methods, PROTOCOL_VERSION, type AcpAgent } from '../acp.ts'
 import { withDeadline } from '../deadline.ts'
@@ -14,12 +14,27 @@ import { assertGrantableRoot, assertSiblingTemp } from '../sandbox.ts'
 import { disposeAcpChild, isManagedTerminationOutcome, type SubprocessHost } from '../subprocess.ts'
 import { ToolCallTracker } from '../tool-calls.ts'
 import type { DeliveryStatus, ExecutorOptions, PermissionAnswer, ProcessFacts, PromptReceipt, RouteSelection, RunEvent, RunHandle, RunOutcome, RunSpec, RunState } from '../types.ts'
-import { cliEnv, resolveCliCommand } from './command.ts'
+import { cliEnv, resolveCliProgram } from './command.ts'
 import { readJsonl, streamArgv } from './jsonl.ts'
 import { choices, selectRoute } from './selection.ts'
 import { parseCursorModels } from './cursor.ts'
 import { fileURLToPath } from 'node:url'
 import { readRootEvidence, type RootEvidence } from './root-evidence.ts'
+
+/**
+ * A managed wrapper kill after a finished prompt is intentional teardown when
+ * the CLI root exited 0, or when the job died before any natural root receipt.
+ * A nonzero or signaled root, a spawn failure, or an already recorded failure
+ * clears the flag so that failure is not reported as delivery.
+ */
+export function confirmTerminatedAfterPrompt(terminated: boolean, wrapper: SubprocessOutcome | undefined,
+  rootEvidence: Pick<RootEvidence, 'outcome' | 'spawnFailure'> | undefined, failure: string | undefined,
+  platform: NodeJS.Platform = process.platform): boolean {
+  if (!terminated || !wrapper || !isManagedTerminationOutcome(wrapper, platform) || failure || rootEvidence?.spawnFailure) return false
+  const root = rootEvidence?.outcome
+  if (!root) return true
+  return root.exitCode === 0 && root.signal === null
+}
 
 export class CliRun implements RunHandle {
   readonly runId = randomUUID()
@@ -48,6 +63,7 @@ export class CliRun implements RunHandle {
   private failure?: string
   private lastStop?: StopReason
   private sends = 0
+  private executable?: { path: string; harnessId: string }
   private spec: RunSpec
   private harness: HarnessDefinition
   private host: SubprocessHost
@@ -95,8 +111,10 @@ export class CliRun implements RunHandle {
         if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('CLI temp directory must not be linked')
       }
       this.env = cliEnv(this.spec, temp)
-      this.command = await withDeadline('CLI executable resolution', this.options.startupTimeoutMs!,
-        () => resolveCliCommand(this.harness, this.spec), this.lifetime.signal)
+      const resolved = await withDeadline('CLI executable resolution', this.options.startupTimeoutMs!,
+        () => resolveCliProgram(this.harness, this.spec), this.lifetime.signal)
+      this.command = resolved.argv
+      this.executable = { path: resolved.path, harnessId: this.harness.id }
       this.lifetime.signal.throwIfAborted()
       if (this.harness.protocol === 'acp') {
         const baseCommand = [...this.command]
@@ -183,7 +201,8 @@ export class CliRun implements RunHandle {
     void child.done.then(outcome => { record.settled = true; record.outcome = outcome }, () => { record.settled = true })
     this.facts = { controlChannelPresent: child.control !== undefined, stdinDisposition: 'pipe', stdoutDisposition: 'pipe', stderrDisposition: 'collect',
       sandbox: { boundaryMode: 'trusted-host', mode: 'workspace-write', workspaceRoot: this.spec.sandbox?.workspaceRoot ?? this.spec.cwd,
-        harnessEnforcement: 'trusted-host', toolEnforcement: 'unknown', denialSignatures: [] } }
+        harnessEnforcement: 'trusted-host', toolEnforcement: 'unknown', denialSignatures: [] },
+      ...(this.executable ? { executable: this.executable } : {}) }
     return child
   }
   private async permission(request: RequestPermissionRequest, requestId: string): Promise<RequestPermissionResponse> {
@@ -208,6 +227,8 @@ export class CliRun implements RunHandle {
       ...(merged.title ? { title: redactText(merged.title) } : {}),
       ...(merged.locations !== undefined ? { locations: merged.locations } : {}),
       ...(merged.rawInput !== undefined ? { rawInput: merged.rawInput } : {}),
+      ...(merged.argumentsFromContent !== undefined ? { argumentsFromContent: merged.argumentsFromContent } : {}),
+      ...(merged.diffPaths !== undefined ? { diffPaths: merged.diffPaths } : {}),
       options: options.map(o => ({ optionId: o.optionId, name: o.name, kind: o.kind })) })
     return await new Promise(resolve => this.pending.set(requestId, { options, resolve }))
   }
@@ -316,14 +337,12 @@ export class CliRun implements RunHandle {
       if (root && (root.exitCode !== 0 || root.signal)) this.failure ??= `CLI root exited unsuccessfully (${root.exitCode ?? root.signal})`
     }
     const records = [...this.children.values()]
-    for (const record of this.children.values()) if (record.terminatedAfterPrompt &&
-      (!record.outcome || !isManagedTerminationOutcome(record.outcome) || this.rootEvidence?.outcome || this.rootEvidence?.spawnFailure || this.failure)) {
-      record.terminatedAfterPrompt = false
-    }
+    if (errors.length) this.failure ??= 'CLI managed range exit is unconfirmed'
+    for (const record of records) record.terminatedAfterPrompt = confirmTerminatedAfterPrompt(
+      record.terminatedAfterPrompt === true, record.outcome, this.rootEvidence, this.failure) || undefined
     const failedExit = records.find(r => r.outcome && !r.terminatedAfterPrompt && (r.outcome.exitCode !== 0 || r.outcome.signal))
     if (failedExit) this.failure ??= `CLI exited unsuccessfully (${failedExit.outcome!.exitCode ?? failedExit.outcome!.signal})`
     const rangeExited = records.every(r => r.exited)
-    if (errors.length) this.failure ??= 'CLI managed range exit is unconfirmed'
     if (this.failure) this.delivery = 'none'
     this.stateTo(this.failure ? 'failed' : 'closed')
     const last = failedExit?.outcome ?? (this.primaryChild ? this.children.get(this.primaryChild)?.outcome : records.at(-1)?.outcome)

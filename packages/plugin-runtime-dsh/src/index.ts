@@ -1,11 +1,13 @@
 export { createDshAcpExecutor, DshAcpRuntime } from './executor.ts'
 export { LocalHarnessRuntime } from './cli/runtime.ts'
-export { LachesisHarnessDsh, type Config as LachesisHarnessDshConfig } from './plugin.ts'
+export { AllmindHarnessDsh, type Config as AllmindHarnessDshConfig } from './plugin.ts'
 export { RangeExitUnconfirmedError } from './errors.ts'
 export { ExecutionPolicyError, RuntimeEnvironmentError, classifyRuntimeEnvironmentError } from './errors.ts'
 export { disposeAcpChild, isManagedTerminationOutcome, SubprocessHost } from './subprocess.ts'
 export { assertGrantableRoot, runSandboxRoot } from './sandbox.ts'
 export { acpModelOptionValue } from './types.ts'
+export { matchModel, modelCatalog, profileModelId, selectModelWire, type ModelEntry, type ModelMatch } from './cli/selection.ts'
+export { resolveCliProgram, type ResolvedCliProgram } from './cli/command.ts'
 export {
   ACP_MODEL_CONFIG_ID,
   ACP_PROVIDER_DEFAULT_REASONING,
@@ -17,8 +19,10 @@ export {
   DSH_VERSION,
 } from './types.ts'
 export type {
+  CliProgramSource,
   DeliveryStatus,
   DshAcpExecutor,
+  ExecutableInspection,
   ExecutionPolicyRequest,
   ExecutionPolicySupport,
   ExecutorOptions,

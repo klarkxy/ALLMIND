@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { SCHEMA_VERSION } from '../src/schema.ts'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, MIGRATION_V8, SCHEMA_VERSION } from '../src/schema.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { DomainError, ErrorCode, hasDependencyCycle, openDomain } from '../src/index.ts'
@@ -29,7 +32,7 @@ test('project and profile revisions use CAS; scores aggregate by revision', (t) 
   assert.equal(domain.listProjects().items.length, 1)
   assert.equal(profile.revision, 1)
 
-  const renamed = domain.updateProfile(operator, profile.id, { name: 'Builder 2' }, 1)
+  const renamed = domain.updateProfile(operator, profile.id, { name: 'Builder 2' }, { revision: 1 })
   assert.equal(renamed.revision, 1)
 
   const claim = domain.claimReadyIssue(workerA, { profileId: profile.id })
@@ -45,11 +48,11 @@ test('project and profile revisions use CAS; scores aggregate by revision', (t) 
   assert.equal(evaluation.active, true)
   assert.equal(evaluation.profileRevision, 1)
 
-  const bumped = domain.updateProfile(operator, profile.id, { modelId: 'v4' }, 1)
+  const bumped = domain.updateProfile(operator, profile.id, { modelId: 'v4' }, { revision: 1 })
   assert.equal(bumped.revision, 2)
   assert.equal(domain.listProfileRevisions(profile.id).length, 2)
   assert.throws(
-    () => domain.updateProfile(operator, profile.id, { modelId: 'v5' }, 1),
+    () => domain.updateProfile(operator, profile.id, { modelId: 'v5' }, { revision: 1 }),
     (error: unknown) => error instanceof DomainError && error.code === ErrorCode.versionConflict,
   )
 
@@ -100,7 +103,7 @@ test('required dispatch rejects disabled profiles and disabling cannot strand pe
   const { domain } = openTemp(t)
   const { project, profile, issue } = seedBasic(domain)
   assert.throws(
-    () => domain.updateProfile(operator, profile.id, { disabled: true }, profile.revision),
+    () => domain.updateProfile(operator, profile.id, { disabled: true }, { revision: profile.revision }),
     (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict &&
       (error.details as { issueId?: string }).issueId === issue.id,
   )
@@ -113,11 +116,11 @@ test('required dispatch rejects disabled profiles and disabling cannot strand pe
   domain.cancelIssue(operator, issue.id, issue.version)
   assert.equal(domain.getIssue(blocked.id).status, 'blocked')
   assert.throws(
-    () => domain.updateProfile(operator, profile.id, { disabled: true }, profile.revision),
+    () => domain.updateProfile(operator, profile.id, { disabled: true }, { revision: profile.revision }),
     (error: unknown) => error instanceof DomainError && error.code === ErrorCode.conflict,
   )
   domain.cancelIssue(operator, blocked.id, blocked.version)
-  assert.equal(domain.updateProfile(operator, profile.id, { disabled: true }, profile.revision).disabled, true)
+  assert.equal(domain.updateProfile(operator, profile.id, { disabled: true }, { revision: profile.revision }).disabled, true)
 
   const count = domain.listIssues({ projectId: project.id }).items.length
   assert.throws(
@@ -134,7 +137,7 @@ test('retry and rework cannot requeue a required issue after its Profile is disa
   const failedClaim = domain.claimReadyIssue(workerA, { profileId: profile.id })
   assert.ok(failedClaim)
   domain.failRun(workerA, failedClaim.run.id, failedClaim.generation, 'failure')
-  domain.updateProfile(operator, profile.id, { disabled: true }, profile.revision)
+  domain.updateProfile(operator, profile.id, { disabled: true }, { revision: profile.revision })
   const failed = domain.getIssue(issue.id)
   assert.throws(
     () => domain.retryIssue(operator, issue.id, failed.version),
@@ -142,12 +145,12 @@ test('retry and rework cannot requeue a required issue after its Profile is disa
   )
   assert.equal(domain.getIssue(issue.id).status, 'failed')
 
-  domain.updateProfile(operator, profile.id, { disabled: false }, profile.revision)
+  domain.updateProfile(operator, profile.id, { disabled: false }, { revision: profile.revision })
   const review = domain.createIssue(operator, issueInput(project.id, profile.id, 'Review'), idem({ title: 'Review' }))
   const reviewClaim = domain.claimReadyIssue(workerA, { profileId: profile.id })
   assert.ok(reviewClaim)
   const delivered = domain.completeRun(workerA, reviewClaim.run.id, reviewClaim.generation, delivery('sha-review'))
-  domain.updateProfile(operator, profile.id, { disabled: true }, profile.revision)
+  domain.updateProfile(operator, profile.id, { disabled: true }, { revision: profile.revision })
   const awaiting = domain.getIssue(review.id)
   assert.throws(
     () => domain.reworkIssue(operator, review.id, delivered.id, 'Revise', awaiting.version),
@@ -506,4 +509,34 @@ test('markApplied records the applied marker and overwrites on re-mark', (t) => 
     () => domain.markApplied(operator, issue.id, 'sha-three', first.version),
     (error: unknown) => error instanceof DomainError && error.code === ErrorCode.versionConflict,
   )
+})
+
+test('V9 migration defaults legacy projects and profiles to version 1', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'allmind-v8-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const databasePath = join(dir, 'domain.sqlite')
+  const db = new DatabaseSync(databasePath)
+  db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT;`)
+  for (const [index, sql] of [MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, MIGRATION_V8].entries()) {
+    db.exec(sql)
+    db.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(index + 1, '2026-01-01T00:00:00Z')
+  }
+  db.prepare(`INSERT INTO projects (id, name, kind, root_path, target_branch, verification_command, created_at)
+    VALUES ('p-legacy', 'Legacy', 'files', 'C:/tmp/legacy', NULL, NULL, '2026-01-01T00:00:00Z')`).run()
+  db.prepare(`INSERT INTO profiles (id, name, avatar_preset_id, provider_ref, model_id, reasoning_effort, revision, disabled, created_at, harness_id, config_json)
+    VALUES ('pr-legacy', 'Legacy', 'preset-1', 'deepseek', 'v3', NULL, 1, 0, '2026-01-01T00:00:00Z', 'dsh-acp-0.1.7', '{}')`).run()
+  db.close()
+
+  const domain = openDomain({ databasePath, recoverInterrupted: false })
+  try {
+    assert.equal(domain.schemaVersion(), SCHEMA_VERSION)
+    const project = domain.getProject('p-legacy')
+    assert.equal(project.version, 1)
+    assert.equal(project.archivedAt, null)
+    const profile = domain.getProfile('pr-legacy')
+    assert.equal(profile.version, 1)
+    assert.equal(profile.revision, 1)
+  } finally {
+    domain.close()
+  }
 })

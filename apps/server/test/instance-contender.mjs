@@ -1,7 +1,7 @@
-import { LachesisApplication } from '../src/application.ts'
+import { AllmindApplication } from '../src/application.ts'
 
 try {
-  const app = await LachesisApplication.open(process.argv[2])
+  const app = await AllmindApplication.open(process.argv[2])
   process.stdout.write('acquired\n')
   await app.close()
 } catch (error) {

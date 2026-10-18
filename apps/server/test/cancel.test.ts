@@ -3,19 +3,19 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { test } from 'node:test'
-import { RangeExitUnconfirmedError, type DshAcpExecutor, type RunHandle } from '@lachesis/plugin-runtime-dsh'
-import { LachesisApplication } from '../src/application.ts'
+import { RangeExitUnconfirmedError, type DshAcpExecutor, type RunHandle } from '@allmind/plugin-runtime-dsh'
+import { AllmindApplication } from '../src/application.ts'
 
 for (const rangeExited of [true, false] as const) test(
   rangeExited
     ? 'cancellation closes the range even when the ACP cancel notification fails'
     : 'unconfirmed cancellation enters durable recovery state instead of false running',
   async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-cancel-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-cancel-'))
   const target = join(root, 'target')
   await mkdir(target)
   let rejectPrompt: ((error: Error) => void) | undefined
-  let app: LachesisApplication
+  let app: AllmindApplication
   let issueId: string
   let pendingQuestionId: string | undefined
   const executor: DshAcpExecutor = {
@@ -43,7 +43,7 @@ for (const rangeExited of [true, false] as const) test(
     },
     async closeAll() { rejectPrompt?.(new Error('executor closing')) },
   }
-  app = await LachesisApplication.open(join(root, 'data'), executor)
+  app = await AllmindApplication.open(join(root, 'data'), executor)
   const actor = { kind: 'browser' as const, id: 'operator', projectIds: null, permissions: null }
   const invoke = (operation: string, input: Record<string, unknown>, idempotencyKey: string | null = null) =>
     app.invoke(operation, input, { actor, idempotencyKey })
@@ -90,14 +90,14 @@ for (const rangeExited of [true, false] as const) test(
 })
 
 test('unconfirmed startup teardown fences the Issue before another attempt', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-start-unconfirmed-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-start-unconfirmed-'))
   const target = join(root, 'target')
   await mkdir(target)
   const executor: DshAcpExecutor = {
     async start() { throw new RangeExitUnconfirmedError('managed range exit unconfirmed') },
     async closeAll() {},
   }
-  const app = await LachesisApplication.open(join(root, 'data'), executor)
+  const app = await AllmindApplication.open(join(root, 'data'), executor)
   const actor = { kind: 'browser' as const, id: 'operator', projectIds: null, permissions: null }
   const invoke = (operation: string, input: Record<string, unknown>, idempotencyKey: string | null = null) =>
     app.invoke(operation, input, { actor, idempotencyKey })

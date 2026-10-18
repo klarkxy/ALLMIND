@@ -3,9 +3,9 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { Issue, Profile, Project } from '@lachesis/contracts'
-import type { DshAcpExecutor, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
-import { LachesisApplication } from '../src/application.ts'
+import type { Issue, Profile, Project } from '@allmind/contracts'
+import type { DshAcpExecutor, RunHandle, RunSpec } from '@allmind/plugin-runtime-dsh'
+import { AllmindApplication } from '../src/application.ts'
 
 const browser = { kind: 'browser' as const, id: 'cli-test', projectIds: null, permissions: null }
 
@@ -35,10 +35,10 @@ class ControlledCli implements DshAcpExecutor {
 }
 
 async function setup(runtime: ControlledCli) {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-cli-workflow-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-cli-workflow-'))
   const target = join(root, 'target')
   await mkdir(target)
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   const invoke = (operation: string, input: Record<string, unknown>, key: string | null = null) => app.invoke(operation, input, { actor: browser, idempotencyKey: key })
   const project = await invoke('project.create', { name: 'CLI', kind: 'files', rootPath: target }) as Project
   const profile = await invoke('profile.create', { name: 'CLI', avatarPresetId: 'default', harnessId: 'codex-cli', modelId: '', configJson: '{}' }) as Profile

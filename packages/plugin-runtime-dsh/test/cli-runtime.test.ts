@@ -5,9 +5,10 @@ import { dirname, join } from 'node:path'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { HARNESSES, getHarness } from '@lachesis/contracts'
+import { HARNESSES, getHarness } from '@allmind/contracts'
 import { LocalHarnessRuntime, SubprocessHost, type RunSpec } from '../src/index.ts'
 import { resolveCliCommand } from '../src/cli/command.ts'
+import { confirmTerminatedAfterPrompt } from '../src/cli/run.ts'
 import { readRootEvidence } from '../src/cli/root-evidence.ts'
 import { makeWorkspace, sinkEvents, assistantText } from './helpers.ts'
 
@@ -16,7 +17,7 @@ const command = [process.execPath, fixture]
 const opts = { bindProcessExit: false, startupTimeoutMs: 3000, promptTimeoutMs: 3000, closeTimeoutMs: 300,
   disposeEofGraceMs: 100, disposeTimeoutMs: 3000 }
 async function runFixture(harnessId: string, behavior: string, fn: (runtime: LocalHarnessRuntime, spec: RunSpec) => Promise<void>, extra: Partial<RunSpec> = {}) {
-  const workspace = await makeWorkspace('lachesis-cli-')
+  const workspace = await makeWorkspace('allmind-cli-')
   const runtime = new LocalHarnessRuntime(opts)
   try {
     await fn(runtime, { ...workspace, harnessId, command, provider: getHarness(harnessId)!.agent, model: '',
@@ -42,7 +43,17 @@ for (const harness of HARNESSES.filter(h => h.protocol !== 'dsh')) {
       const outcome = await handle!.done
       assert.equal(outcome.state, 'closed')
       assert.equal(outcome.rangeExited, true)
-      assert.equal(outcome.exitCode, 0)
+      assert.equal(outcome.error, undefined)
+      assert.equal(outcome.stopReason, 'end_turn')
+      if (outcome.terminatedAfterPrompt) {
+        assert.equal(harness.protocol, 'acp')
+        assert.equal(outcome.exitCode, process.platform === 'win32' ? 1 : null)
+        if (process.platform === 'win32') assert.equal(outcome.signal, null)
+        else assert.ok(outcome.signal === 'SIGTERM' || outcome.signal === 'SIGKILL')
+      } else {
+        assert.equal(outcome.exitCode, 0)
+        assert.equal(outcome.signal, null)
+      }
       assert.equal(outcome.deliveryStatus, 'pending_acceptance')
       await events.waitFor(e => e.type === 'process_exit')
       assert.equal(events.items.filter(e => e.type === 'process_exit').length, harness.protocol === 'acp' ? 1 : 2)
@@ -72,9 +83,9 @@ test('CLI policies and missing executable are per-run refusals', async () => {
   assert.equal(runtime.executionPolicySupport({ accessMode: 'read-only', requireFull: false }).supported, true)
   await runtime.closeAll()
   await runFixture('kimi-acp', 'success', async (runtime, spec) => {
-    await assert.rejects(runtime.start({ ...spec, command: ['lachesis-no-such-cli-123456'] }), /unavailable/)
+    await assert.rejects(runtime.start({ ...spec, command: ['allmind-no-such-cli-123456'] }), /unavailable/)
     const { command: _fixtureCommand, ...readiness } = spec
-    assert.equal((await runtime.checkReadiness({ ...readiness, harnessConfig: { command: ['lachesis-no-such-cli-123456'] } })).ready, false)
+    assert.equal((await runtime.checkReadiness({ ...readiness, harnessConfig: { command: ['allmind-no-such-cli-123456'] } })).ready, false)
     const handle = await runtime.start(spec)
     await handle.send('still works'); await handle.close()
     await assert.rejects(runtime.start({ ...spec, sandbox: { boundaryMode: 'native-tools' } }), /trusted-host/)
@@ -187,6 +198,21 @@ test('streams refuse continuation without resume identity', async () => {
     await assert.rejects(handle.send('second'), /resume identity/); await handle.close()
   })
 })
+test('successful CLI root plus managed wrapper teardown stays distinct from root failure', () => {
+  const wrapper = { exitCode: 1, signal: null as const }
+  const root = { outcome: { exitCode: 0, signal: null as const } }
+  assert.equal(confirmTerminatedAfterPrompt(true, wrapper, root, undefined, 'win32'), true)
+  assert.equal(confirmTerminatedAfterPrompt(true, { exitCode: null, signal: 'SIGTERM' }, root, undefined, 'linux'), true)
+  assert.equal(confirmTerminatedAfterPrompt(true, wrapper, { outcome: { exitCode: 7, signal: null } }, undefined, 'win32'), false)
+  assert.equal(confirmTerminatedAfterPrompt(true, wrapper, { outcome: { exitCode: 1, signal: null } }, undefined, 'win32'), false)
+  assert.equal(confirmTerminatedAfterPrompt(true, wrapper, { outcome: { exitCode: 0, signal: 'SIGTERM' } }, undefined, 'win32'), false)
+  assert.equal(confirmTerminatedAfterPrompt(true, wrapper, { spawnFailure: 'spawn failed' }, undefined, 'win32'), false)
+  assert.equal(confirmTerminatedAfterPrompt(true, wrapper, {}, undefined, 'win32'), true)
+  assert.equal(confirmTerminatedAfterPrompt(true, undefined, root, undefined, 'win32'), false)
+  assert.equal(confirmTerminatedAfterPrompt(true, wrapper, root, 'CLI root exited unsuccessfully (1)', 'win32'), false)
+  assert.equal(confirmTerminatedAfterPrompt(false, wrapper, root, undefined, 'win32'), false)
+  assert.equal(confirmTerminatedAfterPrompt(true, wrapper, undefined, undefined, 'win32'), true)
+})
 test('ACP intentional teardown after success is distinct from natural nonzero exit', async () => {
   await runFixture('kimi-acp', 'ignore-eof', async (runtime, spec) => {
     const handle = await runtime.start(spec); await handle.send('complete'); await handle.close()
@@ -224,7 +250,7 @@ test('ACP intentional teardown after success is distinct from natural nonzero ex
   })
 })
 test('unconfirmed startup disposal permanently fences starts, probes and shutdown', async () => {
-  const workspace = await makeWorkspace('lachesis-unconfirmed-cli-')
+  const workspace = await makeWorkspace('allmind-unconfirmed-cli-')
   const runtime = new LocalHarnessRuntime({ ...opts, startupTimeoutMs: 100, disposeEofGraceMs: 10, disposeTimeoutMs: 100 })
   const spec: RunSpec = { ...workspace, harnessId: 'kimi-acp', command, provider: 'kimi', model: '', permissionMode: 'allow-once',
     sandbox: { boundaryMode: 'trusted-host' }, env: { CLI_FIXTURE_FAMILY: 'acp', CLI_FIXTURE_BEHAVIOR: 'startup-hang' } }
@@ -251,7 +277,7 @@ test('unconfirmed startup disposal permanently fences starts, probes and shutdow
   }
 })
 test('unconfirmed close outcome also permanently fences the mixed runtime', async () => {
-  const workspace = await makeWorkspace('lachesis-unconfirmed-close-')
+  const workspace = await makeWorkspace('allmind-unconfirmed-close-')
   const runtime = new LocalHarnessRuntime({ ...opts, disposeEofGraceMs: 10, disposeTimeoutMs: 100 })
   const originalSpawn = SubprocessHost.prototype.spawn
   let restoreChild: (() => void) | undefined
@@ -329,7 +355,7 @@ test('stream manual mode is refused, capability probe does not spawn', async () 
   })
 })
 test('npm shim is unwrapped into a Node entrypoint without a shell', async () => {
-  const workspace = await makeWorkspace('lachesis-shim-')
+  const workspace = await makeWorkspace('allmind-shim-')
   try {
     const script = join(workspace.cwd, 'entry.js'), shim = join(workspace.cwd, 'fake.cmd')
     await writeFile(script, '')
@@ -338,9 +364,9 @@ test('npm shim is unwrapped into a Node entrypoint without a shell', async () =>
   } finally { await workspace.cleanup() }
 })
 test('Windows PATH prefers npm CMD over its extensionless Unix shim', { skip: process.platform !== 'win32' }, async () => {
-  const workspace = await makeWorkspace('lachesis-shim-priority-'), taskOriginalPath = process.env.PATH
+  const workspace = await makeWorkspace('allmind-shim-priority-'), taskOriginalPath = process.env.PATH
   try {
-    const program = 'lachesis-claude-shim-test', script = join(workspace.cwd, 'entry.js')
+    const program = 'allmind-claude-shim-test', script = join(workspace.cwd, 'entry.js')
     await writeFile(script, '')
     await writeFile(join(workspace.cwd, program), '#!/bin/sh\nexec node entry.js "$@"\n')
     await writeFile(join(workspace.cwd, program + '.cmd'), '@"%dp0%\\node.exe" "%dp0%\\entry.js" %*\r\n')
@@ -354,7 +380,7 @@ test('Windows PATH prefers npm CMD over its extensionless Unix shim', { skip: pr
   }
 })
 test('npm native EXE CMD resolves its literal target without a shell', async () => {
-  const workspace = await makeWorkspace('lachesis-native-shim-')
+  const workspace = await makeWorkspace('allmind-native-shim-')
   try {
     const targetDir = join(workspace.cwd, 'node_modules', 'opencode-ai', 'bin'), shim = join(workspace.cwd, 'opencode.cmd')
     await mkdir(targetDir, { recursive: true })
@@ -368,9 +394,9 @@ test('npm native EXE CMD resolves its literal target without a shell', async () 
   } finally { await workspace.cleanup() }
 })
 test('Windows native EXE wins over CMD; POSIX retains extensionless lookup', async () => {
-  const workspace = await makeWorkspace('lachesis-native-priority-'), taskOriginalPath = process.env.PATH
+  const workspace = await makeWorkspace('allmind-native-priority-'), taskOriginalPath = process.env.PATH
   try {
-    const program = 'lachesis-native-priority-test', native = join(workspace.cwd, program + '.exe')
+    const program = 'allmind-native-priority-test', native = join(workspace.cwd, program + '.exe')
     await writeFile(native, 'MZ')
     await writeFile(join(workspace.cwd, program), '#!/bin/sh\n')
     await writeFile(join(workspace.cwd, program + '.cmd'), '@"%dp0%\\missing.js" %*\r\n')
@@ -384,7 +410,7 @@ test('Windows native EXE wins over CMD; POSIX retains extensionless lookup', asy
   }
 })
 test('Cursor Windows CMD still selects its latest bundled Node entrypoint', async () => {
-  const workspace = await makeWorkspace('lachesis-cursor-shim-')
+  const workspace = await makeWorkspace('allmind-cursor-shim-')
   try {
     const shim = join(workspace.cwd, 'cursor-agent.cmd')
     await writeFile(shim, 'powershell.exe -File "%SCRIPT_DIR%\\cursor-agent.ps1" %*\r\n')
@@ -398,9 +424,9 @@ test('Cursor Windows CMD still selects its latest bundled Node entrypoint', asyn
   } finally { await workspace.cleanup() }
 })
 test('Windows missing npm entry continues to the next catalog candidate', { skip: process.platform !== 'win32' }, async () => {
-  const workspace = await makeWorkspace('lachesis-shim-fallback-'), taskOriginalPath = process.env.PATH
+  const workspace = await makeWorkspace('allmind-shim-fallback-'), taskOriginalPath = process.env.PATH
   try {
-    const first = 'lachesis-shim-missing-first', fallback = 'lachesis-shim-existing-second', entry = join(workspace.cwd, 'entry.js')
+    const first = 'allmind-shim-missing-first', fallback = 'allmind-shim-existing-second', entry = join(workspace.cwd, 'entry.js')
     await writeFile(join(workspace.cwd, first + '.cmd'), '"%dp0%\\missing.js" %*\r\n')
     await writeFile(join(workspace.cwd, fallback + '.cmd'), '"%dp0%\\entry.js" %*\r\n'); await writeFile(entry, '')
     process.env.PATH = workspace.cwd

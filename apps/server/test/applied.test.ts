@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import type { Issue, Profile, Project } from '@lachesis/contracts'
-import type { DshAcpExecutor, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
+import type { Issue, Profile, Project } from '@allmind/contracts'
+import type { DshAcpExecutor, RunHandle, RunSpec } from '@allmind/plugin-runtime-dsh'
 import { AgentTools, type AgentStatus } from '../src/agent.ts'
-import { LachesisApplication } from '../src/application.ts'
+import { AllmindApplication } from '../src/application.ts'
 import { AuthStore } from '../src/auth.ts'
 import { handleHttpApi } from '../src/http.ts'
 
@@ -27,8 +27,8 @@ async function git(dir: string, args: string[]): Promise<string> {
 async function initRepo(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true })
   await git(dir, ['init', '-b', 'main'])
-  await git(dir, ['config', 'user.email', 'test@lachesis.local'])
-  await git(dir, ['config', 'user.name', 'Lachesis Test'])
+  await git(dir, ['config', 'user.email', 'test@allmind.local'])
+  await git(dir, ['config', 'user.name', 'ALLMIND Test'])
   await git(dir, ['config', 'commit.gpgsign', 'false'])
 }
 
@@ -48,7 +48,7 @@ class Controlled implements DshAcpExecutor {
 }
 
 async function setup(kind: 'files' | 'git') {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-applied-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-applied-'))
   const target = join(root, 'target')
   await mkdir(target)
   if (kind === 'git') {
@@ -57,7 +57,7 @@ async function setup(kind: 'files' | 'git') {
     await git(target, ['add', '-A'])
     await git(target, ['commit', '-m', 'init'])
   }
-  const app = await LachesisApplication.open(join(root, 'data'), new Controlled())
+  const app = await AllmindApplication.open(join(root, 'data'), new Controlled())
   const tools = new AgentTools(app)
   const invoke = (operation: string, input: Record<string, unknown>, key: string | null = null) =>
     app.invoke(operation, input, { actor: browser, idempotencyKey: key })

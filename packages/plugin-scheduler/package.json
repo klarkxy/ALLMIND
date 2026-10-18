@@ -1,9 +1,9 @@
 {
-  "name": "@lachesis/plugin-scheduler",
+  "name": "@allmind/plugin-scheduler",
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Cordis plugin exposing the Lachesis Run scheduler: claims ready Issues and runs them through the injected harness",
+  "description": "Cordis plugin exposing the ALLMIND Run scheduler: claims ready Issues and runs them through the injected harness",
   "engines": {
     "node": ">=24"
   },
@@ -30,10 +30,10 @@
   "dependencies": {
     "@deepseek-ai/cordis": "~4.0.4",
     "@deepseek-ai/schemastery": "~3.18.4",
-    "@lachesis/contracts": "workspace:*",
-    "@lachesis/plugin-domain": "workspace:*",
-    "@lachesis/plugin-runtime-dsh": "workspace:*",
-    "@lachesis/plugin-workspace": "workspace:*"
+    "@allmind/contracts": "workspace:*",
+    "@allmind/plugin-domain": "workspace:*",
+    "@allmind/plugin-runtime-dsh": "workspace:*",
+    "@allmind/plugin-workspace": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.5.2",

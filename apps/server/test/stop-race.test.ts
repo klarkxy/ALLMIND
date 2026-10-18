@@ -3,11 +3,11 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { test } from 'node:test'
-import type { DshAcpExecutor } from '@lachesis/plugin-runtime-dsh'
-import { LachesisApplication } from '../src/application.ts'
+import type { DshAcpExecutor } from '@allmind/plugin-runtime-dsh'
+import { AllmindApplication } from '../src/application.ts'
 
 test('shutdown during workspace preparation never starts a worker afterward', { timeout: 15_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-stop-race-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-stop-race-'))
   const target = join(root, 'target')
   await mkdir(target)
   let starts = 0
@@ -16,7 +16,7 @@ test('shutdown during workspace preparation never starts a worker afterward', { 
     async start() { starts++; throw new Error('worker started after shutdown') },
     async closeAll() { closed = true },
   }
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   const actor = { kind: 'browser' as const, id: 'operator', projectIds: null, permissions: null }
   const invoke = (operation: string, input: Record<string, unknown>, idempotencyKey: string | null = null) =>
     app.invoke(operation, input, { actor, idempotencyKey })

@@ -2,12 +2,14 @@ import { stat } from 'node:fs/promises'
 import { loadBaseline } from './baseline.ts'
 import { WorkspaceError } from './errors.ts'
 import { loadDeliveryRun, loadManifest } from './freeze.ts'
-import { looksBinary } from './hash.ts'
+import { looksBinary, sha256Bytes } from './hash.ts'
 import { blobSize, catBlob, ensureGitTool, gitBlobId, listTree, serviceGitPath } from './objects.ts'
 import { assertRelativePosix } from './paths.ts'
 import type { ArtifactStore } from './store.ts'
 
 const MAX_PREVIEW_BYTES = 128 * 1024
+/** Bound for hashing a frozen baseline file into the full-read baseline metadata. */
+const MAX_BASELINE_BYTES = 8 * 1024 * 1024
 
 export interface DeliveryFileReview {
   path: string
@@ -93,4 +95,42 @@ export async function reviewDeliveryFile(store: ArtifactStore, gitBin: string, d
   if (review.binary) { review.before = null; review.after = null }
   if (review.truncated) review.unavailableReason = '文件超过 128 KB，已省略超限内容，不能显示完整差异。请下载交付文件检查。'
   return review
+}
+
+/**
+ * Identity of the file's frozen pre-run baseline, when one exists. Returns
+ * null for added files, legacy directory captures, and unavailable baselines.
+ */
+export async function deliveryFileBaseline(store: ArtifactStore, gitBin: string, deliveryId: string, path: string): Promise<{ sha256: string; size: number } | null> {
+  const manifest = await loadManifest(store, deliveryId)
+  const posix = assertRelativePosix('path', path)
+  const file = manifest.files.find((entry) => entry.path === posix)
+  if (!file) throw new WorkspaceError('not_found', `Delivery ${deliveryId} has no file ${posix}`)
+  if (file.kind === 'added') return null
+  try {
+    const run = await loadDeliveryRun(store, deliveryId)
+    if (run.runId !== manifest.runId || run.kind !== manifest.kind || run.baseRef !== manifest.baseRef) return null
+    if (manifest.kind === 'git') {
+      const origin = manifest.originBaseRef ?? run.originBaseRef ?? manifest.baseRef
+      if (!origin || !/^[0-9a-f]{40,64}$/i.test(origin)) return null
+      const tool = await ensureGitTool(store.root, gitBin)
+      const repo = run.layout === 'phase1' ? (run.serviceGit ?? serviceGitPath(store.root, run.projectRoot)) : run.projectRoot
+      const entry = (await listTree(tool, repo, origin)).find((item) => item.path === posix)
+      if (!entry) return null
+      if (await blobSize(tool, repo, entry.sha) > MAX_BASELINE_BYTES) return null
+      const bytes = await catBlob(tool, repo, entry.sha)
+      if (gitBlobId(bytes, entry.sha.length) !== entry.sha) return null
+      return { sha256: sha256Bytes(bytes), size: bytes.byteLength }
+    }
+    if (run.baselineId) {
+      const baseline = await loadBaseline(store, run.baselineId)
+      if (manifest.baseRef !== `files:${baseline.digest}`) return null
+      const entry = baseline.files.find((item) => item.path === posix)
+      return entry ? { sha256: entry.sha256, size: entry.size } : null
+    }
+    return null
+  } catch (error) {
+    if (!(error instanceof WorkspaceError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return null
+  }
 }

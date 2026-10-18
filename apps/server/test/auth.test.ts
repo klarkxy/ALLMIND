@@ -21,7 +21,7 @@ function code(error: unknown): string | undefined {
 }
 
 test('the local operator is a loopback request without a bearer token', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lachesis-auth-'))
+  const dir = mkdtempSync(join(tmpdir(), 'allmind-auth-'))
   try {
     const auth = new AuthStore(dir)
 
@@ -80,7 +80,7 @@ test('the local operator is a loopback request without a bearer token', () => {
 })
 
 test('bearer tokens stay scoped and are never upgraded to the operator', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lachesis-auth-'))
+  const dir = mkdtempSync(join(tmpdir(), 'allmind-auth-'))
   try {
     const auth = new AuthStore(dir)
     const issued = auth.createToken(['project-a'], ['issue.read'])
@@ -113,7 +113,7 @@ test('bearer tokens stay scoped and are never upgraded to the operator', () => {
 })
 
 test('a version 1 auth file migrates to version 2 and keeps tokens', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lachesis-auth-migrate-'))
+  const dir = mkdtempSync(join(tmpdir(), 'allmind-auth-migrate-'))
   try {
     const token = { hash: 'ab'.repeat(32), id: 'tok1', projectIds: ['project-a'], permissions: ['issue.read'], createdAt: 1 }
     writeFileSync(join(dir, 'auth.json'), JSON.stringify({
@@ -139,10 +139,10 @@ test('a version 1 auth file migrates to version 2 and keeps tokens', () => {
 })
 
 test('an unknown auth data version still refuses to start', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lachesis-auth-version-'))
+  const dir = mkdtempSync(join(tmpdir(), 'allmind-auth-version-'))
   try {
     writeFileSync(join(dir, 'auth.json'), JSON.stringify({ version: 9, tokens: [] }))
-    assert.throws(() => new AuthStore(dir), /Unsupported Lachesis auth data version/)
+    assert.throws(() => new AuthStore(dir), /Unsupported ALLMIND auth data version/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

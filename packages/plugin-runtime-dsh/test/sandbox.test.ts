@@ -10,7 +10,7 @@ import {
 import { fixtureCommand, makeWorkspace, sinkEvents } from './helpers.ts'
 
 test('the granted root is the deepest common ancestor of the workspace and the dsh home', () => {
-  const root = resolve(join(tmpdir(), 'lachesis-data', 'run-1'))
+  const root = resolve(join(tmpdir(), 'allmind-data', 'run-1'))
   const cwd = join(root, 'work')
   const dshHome = join(root, 'dsh-home')
   assert.equal(runSandboxRoot(cwd, dshHome), root)
@@ -24,11 +24,11 @@ test('a writable grant is refused for a filesystem root or the user home', () =>
   assert.throws(() => assertGrantableRoot(parse(resolve('/')).root), /filesystem root/)
   assert.throws(() => assertGrantableRoot(homedir()), /user home/)
   assert.throws(() => assertGrantableRoot(join(homedir(), '..')), /user home/)
-  assert.equal(assertGrantableRoot(join(tmpdir(), 'lachesis-granted')), join(tmpdir(), 'lachesis-granted'))
+  assert.equal(assertGrantableRoot(join(tmpdir(), 'allmind-granted')), join(tmpdir(), 'allmind-granted'))
 })
 
 test('a trusted-transport Run reports trusted-host facts and completes', { timeout: 60_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-sandbox-')
+  const workspace = await makeWorkspace('allmind-sandbox-')
   t.after(async () => { await workspace.cleanup() })
   const executor = createDshAcpExecutor({ bindProcessExit: false })
   t.after(async () => { await executor.closeAll() })

@@ -1,9 +1,9 @@
 import { open, readFile, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import type { HarnessDefinition } from '@lachesis/contracts'
-import type { RunSpec } from '../types.ts'
-import { stripWorkerCredentialEnv } from '../worker-env.ts'
+import type { HarnessDefinition } from '@allmind/contracts'
+import type { CliProgramSource, RunSpec } from '../types.ts'
+import { preserveModelCredentialEnv, stripWorkerCredentialEnv } from '../worker-env.ts'
 
 function command(value: unknown): string[] | undefined {
   if (value === undefined) return undefined
@@ -30,12 +30,29 @@ async function windowsNativeFile(path: string): Promise<boolean> {
   } finally { await file.close() }
 }
 
+export interface ResolvedCliProgram {
+  /** Full launch argv, program prefix plus harness arguments. */
+  argv: string[]
+  /** The argv prefix that launches the program without harness arguments. */
+  programArgv: string[]
+  /** The file found on disk: the exe, or the resolved .cmd shim / script entry. */
+  path: string
+  source: CliProgramSource
+}
+
 /** Resolve executables without invoking a shell or evaluating user wrappers. */
-export async function resolveCliCommand(harness: HarnessDefinition, spec: Pick<RunSpec, 'command' | 'harnessConfig'>): Promise<string[]> {
+export async function resolveCliProgram(harness: HarnessDefinition, spec: Pick<RunSpec, 'command' | 'harnessConfig'>): Promise<ResolvedCliProgram> {
   const configured = command(spec.command ?? spec.harnessConfig?.command)
   const isDefault = configured !== undefined && JSON.stringify(configured) === JSON.stringify(harness.command)
-  const candidates: readonly (readonly string[])[] = configured && !isDefault
-    ? [configured] : [harness.command, ...harness.fallbackCommands ?? []]
+  const candidates: ReadonlyArray<{ argv: readonly string[]; source: CliProgramSource }> = configured && !isDefault
+    ? [{ argv: configured, source: 'configured' }]
+    : [{ argv: harness.command, source: 'default' },
+      ...(harness.fallbackCommands ?? []).map((argv) => ({ argv, source: 'fallback' as const }))]
+  // A configured argv is opaque: harness and program arguments cannot be told
+  // apart, so the whole argv launches the program. Harness candidates keep
+  // their declared argument tail for Runs but not for a bare --version.
+  const programArgv = (prefix: string[], args: string[], source: CliProgramSource): string[] =>
+    source === 'configured' ? [...prefix, ...args] : [...prefix]
   const home = homedir()
   const local = process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local')
   const extra = [join(home, '.grok', 'bin'), join(home, '.kimi-code', 'bin'),
@@ -54,8 +71,9 @@ export async function resolveCliCommand(harness: HarnessDefinition, spec: Pick<R
         .sort((a, b) => b.info!.mtimeMs - a.info!.mtimeMs).map(e => e.path))
     } catch { /* No installed Desktop binary; PATH is still a valid discovery source. */ }
   }
-  for (const value of [...pinned.map(path => [path]), ...candidates]) {
-    const [program, ...args] = value
+  for (const entry of [...pinned.map((path) => ({ argv: [path] as readonly string[], source: 'pinned' as const })), ...candidates]) {
+    const [program, ...args] = entry.argv
+    const programSource = entry.source
     if (!program) continue
     const dirs = [...(process.env.PATH ?? '').split(process.platform === 'win32' ? ';' : ':'), ...extra]
     const paths = isAbsolute(program) || program.includes('/') || program.includes('\\')
@@ -72,7 +90,9 @@ export async function resolveCliCommand(harness: HarnessDefinition, spec: Pick<R
           const native = source.match(/"%dp0%\\([^"\r\n]+\.exe)"\s+%\*/i)
           if (native) {
             const entry = resolve(dirname(path), native[1]!.replaceAll('\\', '/'))
-            if (await present(entry)) return [entry, ...args]
+            if (await present(entry)) {
+              return { argv: [entry, ...args], programArgv: programArgv([entry], args, programSource), path: entry, source: programSource }
+            }
             continue
           }
           // Cursor's public Windows launcher selects a bundled node/index.js
@@ -87,19 +107,26 @@ export async function resolveCliCommand(harness: HarnessDefinition, spec: Pick<R
               .map(e => join(base, 'versions', e.name)))
           } catch { /* No installed version directories. */ }
           for (const dir of dirs) if (await present(join(dir, 'node.exe')) && await present(join(dir, 'index.js'))) {
-            return [join(dir, 'node.exe'), join(dir, 'index.js'), ...args]
+            const prefix = [join(dir, 'node.exe'), join(dir, 'index.js')]
+            return { argv: [...prefix, ...args], programArgv: programArgv(prefix, args, programSource), path: join(dir, 'index.js'), source: programSource }
           }
           continue
         }
         const entry = resolve(dirname(path), match[1]!.replaceAll('\\', '/'))
         if (!await present(entry)) continue
-        return [process.execPath, entry, ...args]
+        const prefix = [process.execPath, entry]
+        return { argv: [...prefix, ...args], programArgv: programArgv(prefix, args, programSource), path: entry, source: programSource }
       }
       if (process.platform === 'win32' && !await windowsNativeFile(path)) continue
-      return [path, ...args]
+      return { argv: [path, ...args], programArgv: programArgv([path], args, programSource), path, source: programSource }
     }
   }
   throw new Error(`${harness.name} CLI command is unavailable; install and authenticate it locally or configure command argv`)
+}
+
+/** Resolve executables without invoking a shell or evaluating user wrappers. */
+export async function resolveCliCommand(harness: HarnessDefinition, spec: Pick<RunSpec, 'command' | 'harnessConfig'>): Promise<string[]> {
+  return (await resolveCliProgram(harness, spec)).argv
 }
 
 /** CLI login directories stay with the host; only per-run temporary files are redirected. */
@@ -115,5 +142,8 @@ export function cliEnv(spec: RunSpec, temp: string): NodeJS.ProcessEnv {
   // ZCode otherwise defaults to persistent bypass. Request approval at startup.
   env.ZCODE_ACP_MODE = 'default'
   if (spec.harnessId === 'kimi-acp') env.KIMI_CODE_HOME = process.env.KIMI_CODE_HOME ?? join(homedir(), '.kimi-code')
+  // The subprocess base drops KEY/TOKEN/PASSWORD/SECRET. Re-state the model
+  // allowlist explicitly; spec.env overrides and tombstones stay as written.
+  preserveModelCredentialEnv(env)
   return stripWorkerCredentialEnv(env)
 }

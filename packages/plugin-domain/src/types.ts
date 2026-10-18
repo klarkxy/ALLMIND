@@ -9,9 +9,10 @@ import type {
   Issue,
   IssueEvent,
   Page,
+  PermissionContext,
   Run,
   RunCheckpoint,
-} from '@lachesis/contracts'
+} from '@allmind/contracts'
 
 /** Resolved attachment payload the domain stores verbatim; no filesystem I/O here. */
 export interface IssueAttachmentBytes {
@@ -70,6 +71,8 @@ export interface PendingQuestionItem {
   options?: string[]
   optionLabels?: Record<string, string>
   required?: boolean
+  /** Full permission-request detail for escalated approvals. */
+  context?: PermissionContext
 }
 
 export interface PendingQuestion {

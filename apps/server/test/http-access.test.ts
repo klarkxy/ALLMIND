@@ -7,37 +7,37 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { Project } from '@lachesis/contracts'
+import type { Project } from '@allmind/contracts'
 import { Context } from '@deepseek-ai/cordis'
-import type { DshAcpExecutor } from '@lachesis/plugin-runtime-dsh'
-import LachesisDomain from '@lachesis/plugin-domain/plugin'
-import LachesisWorkspace from '@lachesis/plugin-workspace/plugin'
-import LachesisHarnessDsh from '@lachesis/plugin-runtime-dsh/plugin'
-import LachesisScheduler from '@lachesis/plugin-scheduler/plugin'
+import type { DshAcpExecutor } from '@allmind/plugin-runtime-dsh'
+import AllmindDomain from '@allmind/plugin-domain/plugin'
+import AllmindWorkspace from '@allmind/plugin-workspace/plugin'
+import AllmindHarnessDsh from '@allmind/plugin-runtime-dsh/plugin'
+import AllmindScheduler from '@allmind/plugin-scheduler/plugin'
 import { AgentTools } from '../src/agent.ts'
-import { LachesisApplication } from '../src/application.ts'
+import { AllmindApplication } from '../src/application.ts'
 import { AuthStore } from '../src/auth.ts'
 import { handleHttpApi } from '../src/http.ts'
-import LachesisServer from '../src/plugin.ts'
+import AllmindServer from '../src/plugin.ts'
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
 
-test('the shipped composition mounts Lachesis MCP inside the server plugin', () => {
+test('the shipped composition mounts ALLMIND MCP inside the server plugin', () => {
   const patch = readFileSync(join(repoRoot, 'packages/base/cordis.patch.yml'), 'utf8')
   const names = [...patch.matchAll(/name: '([^']+)'/g)].map((match) => match[1])
   assert.deepEqual(names, [
-    '@lachesis/plugin-domain',
-    '@lachesis/plugin-workspace',
-    '@lachesis/plugin-runtime-dsh',
-    '@lachesis/plugin-scheduler',
-    '@lachesis/server',
+    '@allmind/plugin-domain',
+    '@allmind/plugin-workspace',
+    '@allmind/plugin-runtime-dsh',
+    '@allmind/plugin-scheduler',
+    '@allmind/server',
   ])
   const base = JSON.parse(readFileSync(join(repoRoot, 'packages/base/package.json'), 'utf8')) as { dependencies: Record<string, string> }
   const server = JSON.parse(readFileSync(join(repoRoot, 'apps/server/package.json'), 'utf8')) as { dependencies: Record<string, string> }
   const root = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
   // MCP is not a separate plugin anymore; the server mounts it at /mcp itself.
-  assert.equal(base.dependencies['@lachesis/plugin-mcp'], undefined)
-  assert.equal(server.dependencies['@lachesis/plugin-mcp'], undefined)
+  assert.equal(base.dependencies['@allmind/plugin-mcp'], undefined)
+  assert.equal(server.dependencies['@allmind/plugin-mcp'], undefined)
   assert.equal(root.scripts['mcp:stdio'], undefined)
   assert.equal(existsSync(join(repoRoot, 'packages/plugin-mcp')), false)
   assert.equal(existsSync(join(repoRoot, 'scripts/mcp-stdio.mjs')), false)
@@ -48,14 +48,14 @@ test('the shipped composition mounts Lachesis MCP inside the server plugin', () 
 })
 
 test('scoped bearer tokens use the HTTP API without a model request', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-http-access-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-http-access-'))
   const target = join(root, 'project')
   await mkdir(target)
   const runtime: DshAcpExecutor = {
     async start() { throw new Error('isolated access test must not start a worker') },
     async closeAll() {},
   }
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   const operator = { kind: 'browser' as const, id: 'test-operator', projectIds: null, permissions: null }
   const auth = new AuthStore(join(root, 'data'))
   const server = createServer((req, res) => { void handleHttpApi(req, res, auth, app, new AgentTools(app), () => {}) })
@@ -117,7 +117,7 @@ test('scoped bearer tokens use the HTTP API without a model request', async () =
 })
 
 test('the agent token opens agent and read routes but not operator-only routes', { timeout: 30_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-agent-access-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-agent-access-'))
   const dataRoot = join(root, 'data')
   const target = join(root, 'project')
   await mkdir(target)
@@ -131,17 +131,17 @@ test('the agent token opens agent and read routes but not operator-only routes',
       register: (route: Captured) => { registered.push(route); return () => {} },
       registerFallback: () => () => {},
     })
-    await ctx.plugin(LachesisHarnessDsh, {})
-    const harness = ctx.get('lachesis.harness.dsh')
+    await ctx.plugin(AllmindHarnessDsh, {})
+    const harness = ctx.get('allmind.harness.dsh')
     assert.ok(harness)
     harness.override({
       async start() { throw new Error('access test must not start a worker') },
       async closeAll() {},
     })
-    await ctx.plugin(LachesisDomain, { dataRoot })
-    await ctx.plugin(LachesisWorkspace, { dataRoot })
-    await ctx.plugin(LachesisScheduler, { dataRoot })
-    await ctx.plugin(LachesisServer, { staticRoot: root })
+    await ctx.plugin(AllmindDomain, { dataRoot })
+    await ctx.plugin(AllmindWorkspace, { dataRoot })
+    await ctx.plugin(AllmindScheduler, { dataRoot })
+    await ctx.plugin(AllmindServer, { staticRoot: root })
     assert.ok(registered.some((route) => route.kind === 'exact' && route.path === '/mcp'))
 
     const server = createServer((req, res) => {

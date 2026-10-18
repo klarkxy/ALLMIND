@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { DomainError, ErrorCode } from '@lachesis/plugin-domain'
-import { LachesisApplication } from '../src/application.ts'
+import { DomainError, ErrorCode } from '@allmind/plugin-domain'
+import { AllmindApplication } from '../src/application.ts'
 
 const fixture = fileURLToPath(new URL('./recovery-parent.mjs', import.meta.url))
 
 test('abrupt service death releases the data lease but missing range proof prevents replay after restart', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-restart-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-restart-'))
   const dataRoot = join(root, 'data')
   const projectRoot = join(root, 'project')
   await mkdir(projectRoot)
@@ -20,7 +20,7 @@ test('abrupt service death releases the data lease but missing range proof preve
   })
   let stderr = ''
   child.stderr.setEncoding('utf8').on('data', (part: string) => { stderr += part })
-  let app: LachesisApplication | undefined
+  let app: AllmindApplication | undefined
   try {
     const started = await new Promise<{ issueId: string; runId: string; profileId: string; generation: number }>((done, reject) => {
       let output = ''
@@ -38,7 +38,7 @@ test('abrupt service death releases the data lease but missing range proof preve
     })
     assert.equal(child.kill('SIGKILL'), true)
     await new Promise<void>((done) => child.once('close', () => done()))
-    app = await LachesisApplication.open(dataRoot)
+    app = await AllmindApplication.open(dataRoot)
     assert.equal(app.domain.getRun(started.runId).run.status, 'recovery_required')
     assert.equal(app.domain.getIssue(started.issueId).status, 'recovery_required')
     assert.equal(app.domain.claimReadyIssue({ kind: 'worker', id: 'new-worker' },

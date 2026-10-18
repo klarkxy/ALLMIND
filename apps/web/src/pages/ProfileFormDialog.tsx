@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { DEFAULT_HARNESS_ID, HARNESSES, getHarness } from '@lachesis/contracts'
+import { DEFAULT_HARNESS_ID, HARNESSES, getHarness } from '@allmind/contracts'
 import { isConflict, profilesApi, type ProfileCapabilities } from '@/api/client'
 import type { Profile } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
@@ -34,7 +34,7 @@ export function ProfileFormDialog({
 }: {
   open: boolean
   onClose: () => void
-  /** create=新建；edit=编辑（带 expectedRevision）；copy=以现有配置为底稿新建 */
+  /** create=新建；edit=编辑（带 expectedVersion）；copy=以现有配置为底稿新建 */
   mode: 'create' | 'edit' | 'copy'
   profile?: Profile
   onSaved: (profile: Profile) => void
@@ -162,7 +162,7 @@ export function ProfileFormDialog({
     try {
       const saved =
         mode === 'edit' && profile
-          ? await profilesApi.update(profile.id, body, profile.revision)
+          ? await profilesApi.update(profile.id, body, profile.version)
           : await profilesApi.create(body)
       toast.notify(mode === 'edit' ? '执行配置已保存' : '执行配置已创建')
       onSaved(saved)
@@ -273,7 +273,7 @@ export function ProfileFormDialog({
         </Field> : null}
         <Field label="执行边界" htmlFor={`${id}-boundary`}
           hint={!isDsh
-            ? '复用已安装 CLI 的本机登录。Lachesis 隔离工作目录并管理进程生命周期；CLI 保留本机权限。'
+            ? '复用已安装 CLI 的本机登录。ALLMIND 隔离工作目录并管理进程生命周期；CLI 保留本机权限。'
             : '本机运行时受信任，文件与终端工具使用原生沙箱；配置和临时文件保持私有。'}>
           <p id={`${id}-boundary`} className="text-sm">{isDsh ? '原生工具隔离（固定）' : '受信主机 CLI（固定）'}</p>
         </Field>

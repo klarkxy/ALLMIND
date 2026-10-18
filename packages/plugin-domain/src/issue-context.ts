@@ -1,4 +1,4 @@
-import type { Delivery, Issue } from '@lachesis/contracts'
+import type { Delivery, Issue } from '@allmind/contracts'
 import { DomainError, ErrorCode } from './errors.ts'
 import type { DomainService } from './service.ts'
 import type { PendingQuestion, PendingQuestionItem } from './types.ts'

@@ -10,10 +10,10 @@ export function gitIdentityEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     GIT_OPTIONAL_LOCKS: '0',
     GIT_CONFIG_NOSYSTEM: '1',
     GCM_INTERACTIVE: 'never',
-    GIT_AUTHOR_NAME: extra?.GIT_AUTHOR_NAME ?? 'Lachesis',
-    GIT_AUTHOR_EMAIL: extra?.GIT_AUTHOR_EMAIL ?? 'workspace@lachesis.local',
-    GIT_COMMITTER_NAME: extra?.GIT_COMMITTER_NAME ?? 'Lachesis',
-    GIT_COMMITTER_EMAIL: extra?.GIT_COMMITTER_EMAIL ?? 'workspace@lachesis.local',
+    GIT_AUTHOR_NAME: extra?.GIT_AUTHOR_NAME ?? 'ALLMIND',
+    GIT_AUTHOR_EMAIL: extra?.GIT_AUTHOR_EMAIL ?? 'workspace@allmind.local',
+    GIT_COMMITTER_NAME: extra?.GIT_COMMITTER_NAME ?? 'ALLMIND',
+    GIT_COMMITTER_EMAIL: extra?.GIT_COMMITTER_EMAIL ?? 'workspace@allmind.local',
     LC_ALL: 'C',
   }
 }

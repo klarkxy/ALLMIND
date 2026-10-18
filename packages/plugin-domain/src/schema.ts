@@ -1,4 +1,14 @@
-export const SCHEMA_VERSION = 8
+export const SCHEMA_VERSION = 9
+
+/**
+ * Row versions guard project/profile edits; `archived_at` retires a project's
+ * intake without touching its history. Profile `revision` stays bound to runs.
+ */
+export const MIGRATION_V9 = `
+ALTER TABLE projects ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE projects ADD COLUMN archived_at TEXT;
+ALTER TABLE profiles ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+`
 
 /** Historical references stay separate from execution dependencies. */
 export const MIGRATION_V8 = `
@@ -15,7 +25,7 @@ UPDATE profiles SET config_json = json_remove(config_json, '$.boundaryMode')
 WHERE json_type(config_json, '$.boundaryMode') IS NOT NULL;
 `
 
-/** Lachesis no longer applies deliveries; the main agent marks them applied. */
+/** ALLMIND no longer applies deliveries; the main agent marks them applied. */
 export const MIGRATION_V6 = `
 ALTER TABLE issues ADD COLUMN applied_at TEXT;
 ALTER TABLE issues ADD COLUMN applied_revision TEXT;

@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:net'
 import { resolve } from 'node:path'
 
 /**
- * A process-lifetime claim on one canonical Lachesis data directory.
+ * A process-lifetime claim on one canonical ALLMIND data directory.
  *
  * The lease is taken before the database is opened, so a second service can
  * never touch the files of a live one. `retain()` keeps the claim held for the
@@ -29,11 +29,11 @@ export class DataRootLease {
     const digest = createHash('sha256').update(identity).digest('hex')
     // Windows named pipes and Linux abstract sockets have no persistent lock file to go stale.
     const endpoint = process.platform === 'win32'
-      ? `\\\\.\\pipe\\lachesis-data-${digest}`
+      ? `\\\\.\\pipe\\allmind-data-${digest}`
       : process.platform === 'linux'
-        ? `\0lachesis-data-${digest}`
+        ? `\0allmind-data-${digest}`
         : null
-    if (endpoint === null) throw new Error('Lachesis data-root lease is unsupported on this platform')
+    if (endpoint === null) throw new Error('ALLMIND data-root lease is unsupported on this platform')
     const server = createServer((socket) => socket.destroy())
     try {
       await new Promise<void>((done, reject) => {
@@ -45,7 +45,7 @@ export class DataRootLease {
       })
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {
-        throw new Error(`Lachesis data directory is already in use: ${canonical}`, { cause: error })
+        throw new Error(`ALLMIND data directory is already in use: ${canonical}`, { cause: error })
       }
       throw error
     }

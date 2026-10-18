@@ -11,21 +11,110 @@ export function choices(option: SessionConfigOption | undefined): Choice[] {
 function current(option: SessionConfigOption | undefined): string {
   return option?.type === 'select' ? option.currentValue : ''
 }
-function modelWire(agent: string, model: string, offered: string[]): string | undefined {
-  if (offered.includes(model)) return model
-  const candidates = offered.filter(value => {
-    if (agent === 'zcode') return value === model.replace('/', '\\') || (!model.includes('/') && value.endsWith(`\\${model}`))
-    if (agent === 'minimax') {
-      const parsed = /^m:([^:]+):([^:]+):(?:u|v:(.+))$/.exec(value)
-      if (!parsed) return false
-      let slug: string
-      try { slug = `${decodeURIComponent(parsed[1]!)}/${decodeURIComponent(parsed[2]!)}${parsed[3] ? '#' + decodeURIComponent(parsed[3]) : ''}` }
-      catch { return false }
-      return slug === model || (!model.includes('/') && slug.split('/')[1] === model)
+
+export interface ModelEntry {
+  /** The profile-usable identifier an operator types into a Profile. */
+  modelId: string
+  /** The opaque value the CLI session understands. */
+  wireValue: string
+  name: string | null
+  provider: string | null
+  variant: string | null
+  isCurrent: boolean
+  source: 'config_option' | 'session_models'
+}
+
+/** Translate a CLI wire value into the profile-usable model id. */
+export function profileModelId(agent: string, wireValue: string): string {
+  if (agent === 'minimax') {
+    const decoded = (value: string): string => { try { return decodeURIComponent(value) } catch { return value } }
+    const parsed = /^m:([^:]+):([^:]+):(?:u|v:(.+))$/.exec(wireValue)
+    if (parsed) {
+      return `${decoded(parsed[1]!)}/${decoded(parsed[2]!)}${parsed[3] ? `#${decoded(parsed[3])}` : ''}`
     }
-    return false
-  })
-  return candidates.length === 1 ? candidates[0] : undefined
+  }
+  if (agent === 'zcode') return wireValue.replaceAll('\\', '/')
+  return wireValue
+}
+
+function modelParts(modelId: string): { provider: string | null; model: string; variant: string | null } {
+  const hash = modelId.indexOf('#')
+  const base = hash < 0 ? modelId : modelId.slice(0, hash)
+  const variant = hash < 0 ? null : modelId.slice(hash + 1)
+  const slash = base.indexOf('/')
+  return { provider: slash < 0 ? null : base.slice(0, slash), model: slash < 0 ? base : base.slice(slash + 1), variant }
+}
+
+export function modelCatalog(
+  agent: string,
+  configOptions: SessionConfigOption[],
+  availableModels?: Array<{ modelId: string; name?: string; description?: string }>,
+  currentModelId?: string,
+): ModelEntry[] {
+  const entries: ModelEntry[] = []
+  const seen = new Set<string>()
+  const entry = (wireValue: string, name: string | null, isCurrent: boolean, source: ModelEntry['source']): ModelEntry => {
+    const modelId = profileModelId(agent, wireValue)
+    const parts = modelParts(modelId)
+    return { modelId, wireValue, name, provider: parts.provider, variant: parts.variant, isCurrent, source }
+  }
+  const option = configOptions.find(o => o.id === 'model')
+  const currentWire = current(option)
+  for (const choice of choices(option)) {
+    if (seen.has(choice.value)) continue
+    seen.add(choice.value)
+    entries.push(entry(choice.value, choice.name || null, choice.value === currentWire || (!!currentModelId && choice.value === currentModelId), 'config_option'))
+  }
+  for (const model of availableModels ?? []) {
+    if (seen.has(model.modelId)) continue
+    seen.add(model.modelId)
+    entries.push(entry(model.modelId, model.name ?? null, model.modelId === currentModelId, 'session_models'))
+  }
+  return entries
+}
+
+export interface ModelMatch {
+  status: 'exact' | 'unique' | 'ambiguous' | 'none'
+  match: ModelEntry | null
+  candidates: ModelEntry[]
+}
+
+export function matchModel(agent: string, query: string, catalog: ModelEntry[]): ModelMatch {
+  const normalized = agent === 'zcode' ? query.replaceAll('\\', '/') : query
+  const exact = catalog.find(entry => entry.modelId === normalized || entry.wireValue === query || entry.wireValue === normalized)
+  if (exact) return { status: 'exact', match: exact, candidates: [exact] }
+  let candidates: ModelEntry[] = []
+  if (!normalized.includes('/')) {
+    candidates = catalog.filter(entry => modelParts(entry.modelId).model === normalized)
+  } else if (!normalized.includes('#')) {
+    candidates = catalog.filter(entry => {
+      const parts = modelParts(entry.modelId)
+      return parts.provider !== null && `${parts.provider}/${parts.model}` === normalized
+    })
+  }
+  if (candidates.length === 1) return { status: 'unique', match: candidates[0]!, candidates }
+  if (candidates.length > 1) return { status: 'ambiguous', match: null, candidates }
+  const lowered = query.toLowerCase()
+  const suggestions = catalog
+    .filter(entry => entry.modelId.toLowerCase().includes(lowered) || entry.name?.toLowerCase().includes(lowered))
+    .slice(0, 10)
+  return { status: 'none', match: null, candidates: suggestions }
+}
+
+/**
+ * The run/probe agreement point: a user-supplied model resolves to exactly one
+ * wire value or it fails. Nothing is ever silently substituted.
+ */
+export function selectModelWire(key: string, model: string, catalog: ModelEntry[]): ModelEntry {
+  const match = matchModel(key, model, catalog)
+  if (match.status === 'ambiguous') {
+    throw new Error(`${key} model ${model} matches several models: ${match.candidates.map(entry => entry.modelId).join(', ')}; choose one`)
+  }
+  if (match.status === 'none' || !match.match) {
+    const hint = match.candidates.length ? `; similar models: ${match.candidates.slice(0, 5).map(entry => entry.modelId).join(', ')}` : ''
+    throw new Error(`${key} does not advertise model ${model}${hint}`)
+  }
+  return match.match
 }
 
 /** Apply the model first: effort vocabularies are returned for the selected model. */
@@ -58,7 +147,8 @@ export async function selectRoute(agent: AcpAgent, key: string, spec: RunSpec, s
   } else if (['kimi', 'claude', 'devin', 'zcode', 'minimax'].includes(key)) {
     throw new Error(`${key} does not advertise approval-mode selection`)
   }
-  const models = (session as NewSessionResponse & { models?: { currentModelId: string; availableModels: { modelId: string }[] } }).models
+  const models = (session as NewSessionResponse & { models?: { currentModelId: string;
+    availableModels: { modelId: string; name?: string; description?: string }[] } }).models
   let selected = current(options.find(o => o.id === 'model')) || models?.currentModelId || ''
   if (key === 'grok' && (spec.model || spec.reasoningEffort)) {
     if (!spec.model) throw new Error('Grok effort selection requires a model ID')
@@ -78,14 +168,15 @@ export async function selectRoute(agent: AcpAgent, key: string, spec: RunSpec, s
     const targets = cursorParameters(spec.model, label, base, spec.reasoningEffort, options)
     for (const [id, value] of targets) await set(id, value)
   } else if (spec.model) {
-    const model = options.find(o => o.id === 'model')
-    const offered = choices(model).map(o => o.value)
-    const wire = modelWire(key, spec.model, offered)
-    if (wire) { await set('model', wire); selected = wire }
-    else if (models?.availableModels.some(m => m.modelId === spec.model)) {
-      await request('session/set_model', { sessionId: session.sessionId, modelId: spec.model })
-      selected = spec.model
-    } else throw new Error(`${key} does not advertise model ${spec.model}`)
+    const catalog = modelCatalog(key, options, models?.availableModels, models?.currentModelId)
+    const entry = selectModelWire(key, spec.model, catalog)
+    if (entry.source === 'config_option') {
+      await set('model', entry.wireValue)
+      selected = entry.wireValue
+    } else {
+      await request('session/set_model', { sessionId: session.sessionId, modelId: entry.wireValue })
+      selected = entry.wireValue
+    }
   }
   let effort: string | undefined
   if (key !== 'grok') {
@@ -102,5 +193,7 @@ export async function selectRoute(agent: AcpAgent, key: string, spec: RunSpec, s
   const normalized = options.map(o => (key === 'cursor' ? o.id === effortId : ['thinking', 'effort', 'thought', 'thinkingEffort'].includes(o.id))
     ? { ...o, id: 'reasoning_effort' } : o)
   return { provider: spec.provider, model: spec.model || selected, modelOptionValue: selected,
-    reasoningEffort: effort, configOptions: normalized }
+    reasoningEffort: effort, configOptions: normalized,
+    ...(models?.availableModels ? { availableModels: models.availableModels } : {}),
+    ...(models?.currentModelId ? { currentModelId: models.currentModelId } : {}) }
 }

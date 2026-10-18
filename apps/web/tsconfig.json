@@ -14,7 +14,7 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
-      "@lachesis/contracts": ["../../packages/contracts/src/index.ts"]
+      "@allmind/contracts": ["../../packages/contracts/src/index.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

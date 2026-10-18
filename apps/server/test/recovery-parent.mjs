@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { LachesisApplication } from '../src/application.ts'
+import { AllmindApplication } from '../src/application.ts'
 
 const [dataRoot, projectRoot] = process.argv.slice(2)
-const app = await LachesisApplication.open(dataRoot)
+const app = await AllmindApplication.open(dataRoot)
 const operator = { kind: 'operator', id: 'recovery-fixture' }
 const worker = { kind: 'worker', id: 'recovery-fixture' }
 const project = app.domain.createProject(operator, { name: 'Crash recovery', kind: 'files', rootPath: projectRoot })

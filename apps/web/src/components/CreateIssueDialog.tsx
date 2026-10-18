@@ -27,7 +27,7 @@ export function CreateIssueDialog({
 }) {
   const catalog = useProjectCatalog()
   const profilesQuery = useQuery(() => profilesApi.list(), [])
-  const projects: Project[] = catalog.projects
+  const projects: Project[] = catalog.projects.filter((project) => project.archivedAt === null)
   const profiles: Profile[] = profilesQuery.data?.items ?? []
 
   const [projectId, setProjectId] = useState(defaultProjectId ?? '')
@@ -101,6 +101,7 @@ export function CreateIssueDialog({
       onCreated?.(issue)
     } catch (err) {
       setError(err)
+    } finally {
       setBusy(false)
     }
   }

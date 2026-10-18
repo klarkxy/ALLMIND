@@ -1,9 +1,9 @@
 {
-  "name": "@lachesis/plugin-domain",
+  "name": "@allmind/plugin-domain",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Cordis plugin exposing the persistent Lachesis domain service backed by Node 24 node:sqlite",
+  "description": "Cordis plugin exposing the persistent ALLMIND domain service backed by Node 24 node:sqlite",
   "engines": {
     "node": ">=24.16.0"
   },
@@ -30,6 +30,6 @@
   "dependencies": {
     "@deepseek-ai/cordis": "~4.0.4",
     "@deepseek-ai/schemastery": "~3.18.4",
-    "@lachesis/contracts": "workspace:*"
+    "@allmind/contracts": "workspace:*"
   }
 }

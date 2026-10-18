@@ -1,11 +1,11 @@
 {
-  "name": "@lachesis/cli",
+  "name": "@allmind/cli",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "The lachesis command line client for the agent tool surface",
+  "description": "The allmind command line client for the agent tool surface",
   "bin": {
-    "lachesis": "dist/main.js"
+    "allmind": "dist/main.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -13,7 +13,7 @@
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@lachesis/contracts": "workspace:*",
+    "@allmind/contracts": "workspace:*",
     "zod": "^4.6.5"
   },
   "devDependencies": {

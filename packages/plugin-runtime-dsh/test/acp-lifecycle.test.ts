@@ -12,7 +12,7 @@ import {
 } from './helpers.ts'
 
 test('start verifies provider/model/effort, streams ACP text, followup, close, range exit', { timeout: 30_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-acp-')
+  const workspace = await makeWorkspace('allmind-acp-')
   t.after(workspace.cleanup)
   await withExecutor(async (executor) => {
     const handle = await executor.start({
@@ -60,7 +60,7 @@ test('start verifies provider/model/effort, streams ACP text, followup, close, r
 })
 
 test('permission is a real ACP request answered by the client', { timeout: 20_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-perm-')
+  const workspace = await makeWorkspace('allmind-perm-')
   t.after(workspace.cleanup)
   await withExecutor(async (executor) => {
     const handle = await executor.start({
@@ -84,7 +84,7 @@ test('permission is a real ACP request answered by the client', { timeout: 20_00
 })
 
 test('session/cancel ends an in-flight prompt without closing the session', { timeout: 20_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-cancel-')
+  const workspace = await makeWorkspace('allmind-cancel-')
   t.after(workspace.cleanup)
   await withExecutor(async (executor) => {
     const handle = await executor.start({
@@ -108,7 +108,7 @@ test('session/cancel ends an in-flight prompt without closing the session', { ti
 })
 
 test('unsupported reasoning effort fails before a session is used', { timeout: 20_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-effort-')
+  const workspace = await makeWorkspace('allmind-effort-')
   t.after(workspace.cleanup)
   await withExecutor(async (executor) => {
     await assert.rejects(
@@ -127,7 +127,7 @@ test('unsupported reasoning effort fails before a session is used', { timeout: 2
 
 for (const phase of ['initialize', 'new', 'prompt', 'close'] as const) {
   test(`hung ACP ${phase} has a bounded deadline and reaps its managed process tree`, { timeout: 15_000 }, async (t) => {
-    const workspace = await makeWorkspace(`lachesis-deadline-${phase}-`)
+    const workspace = await makeWorkspace(`allmind-deadline-${phase}-`)
     t.after(workspace.cleanup)
     const executor = createDshAcpExecutor({
       bindProcessExit: false,
@@ -142,7 +142,7 @@ for (const phase of ['initialize', 'new', 'prompt', 'close'] as const) {
       const startedAt = Date.now()
       const start = executor.start({
         ...workspace, provider: 'mock-a', model: 'model-a', command: fixtureCommand(),
-        env: { LACHESIS_FIXTURE_HANG: phase },
+        env: { ALLMIND_FIXTURE_HANG: phase },
       })
       if (phase === 'initialize' || phase === 'new') {
         await assert.rejects(start, /ACP startup timed out/)
@@ -175,13 +175,13 @@ for (const phase of ['initialize', 'new', 'prompt', 'close'] as const) {
 }
 
 test('close interrupts a hung prompt without waiting for its long deadline', { timeout: 15_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-close-prompt-')
+  const workspace = await makeWorkspace('allmind-close-prompt-')
   t.after(workspace.cleanup)
   const executor = createDshAcpExecutor({ bindProcessExit: false, disposeEofGraceMs: 100, disposeGraceMs: 100 })
   try {
     const handle = await executor.start({
       ...workspace, provider: 'mock-a', model: 'model-a', command: fixtureCommand(),
-      env: { LACHESIS_FIXTURE_HANG: 'prompt' },
+      env: { ALLMIND_FIXTURE_HANG: 'prompt' },
     })
     const events = sinkEvents(handle)
     const rejection = assert.rejects(handle.send('never returns'), /ACP run closed/)
@@ -198,7 +198,7 @@ test('close interrupts a hung prompt without waiting for its long deadline', { t
 })
 
 test('closeAll while the host starts prevents a late worker spawn and permits a clean restart', { timeout: 15_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-start-close-')
+  const workspace = await makeWorkspace('allmind-start-close-')
   t.after(workspace.cleanup)
   const executor = createDshAcpExecutor({ bindProcessExit: false })
   const spec = { ...workspace, provider: 'mock-a', model: 'model-a', command: fixtureCommand() }

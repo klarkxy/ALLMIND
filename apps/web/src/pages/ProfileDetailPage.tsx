@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { DEFAULT_HARNESS_ID, getHarness } from '@lachesis/contracts'
+import { DEFAULT_HARNESS_ID, getHarness } from '@allmind/contracts'
 import { Link, useParams } from 'react-router-dom'
 import { isConflict, profilesApi } from '@/api/client'
 import { useQuery } from '@/api/hooks'
@@ -29,7 +29,7 @@ export function ProfileDetailPage() {
     if (!profile || busy) return
     setBusy(true)
     try {
-      await profilesApi.update(profile.id, { disabled: !profile.disabled }, profile.revision)
+      await profilesApi.update(profile.id, { disabled: !profile.disabled }, profile.version)
       toast.notify(profile.disabled ? '执行配置已启用' : '执行配置已停用')
       listQuery.refetch()
     } catch (err) {
@@ -142,7 +142,7 @@ export function ProfileDetailPage() {
               修改配置会产生新的修订，此后领取的实例使用新配置；已领取的实例保留各自冻结的配置。
             </p>
             {harness && !isDsh ? (
-              <p className="muted small">复用已安装 CLI 的本机登录。工作目录独立、进程由 Lachesis 管理；CLI 保留本机权限。</p>
+              <p className="muted small">复用已安装 CLI 的本机登录。工作目录独立、进程由 ALLMIND 管理；CLI 保留本机权限。</p>
             ) : null}
             {harness && ['agy', 'codex'].includes(harness.protocol) ? <p className="muted small">{harness.name} 仅支持有界无人值守执行。</p> : null}
           </Section>

@@ -3,11 +3,11 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { DshAcpExecutor, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
-import { openDomain } from '@lachesis/plugin-domain'
-import { ApplicationError, LachesisApplication } from '../src/application.ts'
-import { RunSupervisor } from '@lachesis/plugin-scheduler'
-import { Workspace } from '@lachesis/plugin-workspace'
+import type { DshAcpExecutor, RunHandle, RunSpec } from '@allmind/plugin-runtime-dsh'
+import { openDomain } from '@allmind/plugin-domain'
+import { ApplicationError, AllmindApplication } from '../src/application.ts'
+import { RunSupervisor } from '@allmind/plugin-scheduler'
+import { Workspace } from '@allmind/plugin-workspace'
 
 const browser = { kind: 'browser' as const, id: 'operator', projectIds: null, permissions: null }
 const token = { kind: 'token' as const, id: 'client', projectIds: [], permissions: ['*'] }
@@ -28,7 +28,7 @@ function handleFor(spec: RunSpec, options: RunHandle['route'], onClose: () => vo
 }
 
 test('Profile probe snapshots config, returns actual ACP reasoning options, and closes before cleanup', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-profile-probe-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-profile-probe-'))
   const dataRoot = join(root, 'data')
   const patchDir = join(dataRoot, 'dsh')
   await mkdir(patchDir, { recursive: true })
@@ -59,7 +59,7 @@ test('Profile probe snapshots config, returns actual ACP reasoning options, and 
     },
     async closeAll() {},
   }
-  const app = await LachesisApplication.open(dataRoot, runtime)
+  const app = await AllmindApplication.open(dataRoot, runtime)
   try {
     const response = await app.invoke('profile.capabilities', { providerRef: 'local-ocg', modelId: 'test-model' },
       { actor: browser, idempotencyKey: null })
@@ -78,7 +78,7 @@ test('Profile probe snapshots config, returns actual ACP reasoning options, and 
 })
 
 test('Profile probe returns no options when ACP omits reasoning and denies token clients', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-profile-empty-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-profile-empty-'))
   let starts = 0
   const runtime: DshAcpExecutor = {
     async start(spec) {
@@ -88,7 +88,7 @@ test('Profile probe returns no options when ACP omits reasoning and denies token
     },
     async closeAll() {},
   }
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   try {
     await assert.rejects(app.invoke('profile.capabilities', { providerRef: 'p', modelId: 'm' },
       { actor: token, idempotencyKey: null }),
@@ -112,7 +112,7 @@ test('Profile probe returns no options when ACP omits reasoning and denies token
 })
 
 test('Service stop waits for an in-flight probe and rejects its result after range closure', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-profile-stop-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-profile-stop-'))
   let entered!: () => void
   let release!: () => void
   const started = new Promise<void>((resolve) => { entered = resolve })
@@ -128,7 +128,7 @@ test('Service stop waits for an in-flight probe and rejects its result after ran
     },
     async closeAll() {},
   }
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   try {
     const probing = app.invoke('profile.capabilities', { providerRef: 'p', modelId: 'm' },
       { actor: browser, idempotencyKey: null })
@@ -146,8 +146,8 @@ test('Service stop waits for an in-flight probe and rejects its result after ran
 })
 
 test('unconfirmed Profile probe exit blocks another probe until service restart', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-profile-unconfirmed-'))
-  const domain = openDomain(join(root, 'lachesis.sqlite'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-profile-unconfirmed-'))
+  const domain = openDomain(join(root, 'allmind.sqlite'))
   let starts = 0
   const runtime: DshAcpExecutor = {
     async start(spec) {

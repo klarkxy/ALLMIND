@@ -1,10 +1,10 @@
-# Lachesis 多 Harness 架构施工计划
+# ALLMIND 多 Harness 架构施工计划
 
 状态：搁置，2026-10-01。未改代码，未经评审（原计划交 Fable 评审，当时权限判定服务不可用，未执行）。重新启用前先读第 7 节。依据：[无人值守调研](unattended-harness-survey-2026-10-01.md)、本机 `D:\0 code\Agent-Bridge`、当前仓库源码。
 
 ## 1. 目标与决定
 
-Lachesis 不再以 dsh 为架构底座。它负责工单、调度、隔离工作区、冻结交付、验收、三方合并与显式 apply；harness 是可替换的执行器，dsh 只是其中一个。
+ALLMIND 不再以 dsh 为架构底座。它负责工单、调度、隔离工作区、冻结交付、验收、三方合并与显式 apply；harness 是可替换的执行器，dsh 只是其中一个。
 
 | 编号 | 决定 | 理由 |
 | --- | --- | --- |
@@ -12,9 +12,9 @@ Lachesis 不再以 dsh 为架构底座。它负责工单、调度、隔离工作
 | H2 | 执行层改为「harness 注册表 + 按协议的适配器」，第一阶段只做通用 ACP 适配器 | 参照 Agent-Bridge：普通 ACP CLI 只需配置，不写代码 |
 | H3 | 不经 dsh 插件（`dsh-subagent-*`）接其他 harness | 多一层父代理；权限仍归各家；丢失流式事件与退出证明 |
 | H4 | 不单独采用 cordis 作为插件框架 | 扩展点只有适配器；热卸载与 Run 退出证明冲突；仍随 dsh 发版。接口保持可包装成 cordis 插件 |
-| H5 | 第一阶段不管理 harness 内部配置（供应商、登录、插件）；只做命令、环境、ACP 公布的模型/强度、权限开关 | 用户在各 harness 自己的 home 里配置；Lachesis 不存凭据 |
+| H5 | 第一阶段不管理 harness 内部配置（供应商、登录、插件）；只做命令、环境、ACP 公布的模型/强度、权限开关 | 用户在各 harness 自己的 home 里配置；ALLMIND 不存凭据 |
 | H6 | 进程树回收继续用 `@deepseek-ai/dsh-subprocess(-local)` 与 `dsh-win32-process`，作为普通库 | Windows Job 退出证明是恢复语义的基础；后续可评估自研 |
-| H7 | 无人值守 = harness 自身的 auto/yolo 开关 + Lachesis 侧权限策略；默认人工 | 原生 Windows 上没有同类产品解决 OS 沙箱；yolo 必须显式、可见 |
+| H7 | 无人值守 = harness 自身的 auto/yolo 开关 + ALLMIND 侧权限策略；默认人工 | 原生 Windows 上没有同类产品解决 OS 沙箱；yolo 必须显式、可见 |
 
 需要新 ADR（`adr-0002-harness-neutral-runtime.md`）修订施工包 D02「第一阶段只支持 dsh」与 D03「沿用 dsh 插件式架构」。
 
@@ -109,7 +109,7 @@ interface HarnessAdapter {
 - `AcpRun` 去掉对 `DSH_HOME`、`[provider, model]` 编码、`model`/`reasoning_effort` 常量的硬编码，改读 `HarnessEntry.route`。
 - `command.ts`、`readiness.ts`、`assertIsolatedDshHome`、`cordis.patch.yml` 复制移入 `runtime/dsh/`。
 - `DshAcpExecutor` → `HarnessRuntime`（按 `harnessId` 取适配器）；`SubprocessHost` 留在 core。
-- supervisor 的 `prepareDshHome`、`OCG_GATEWAY_KEY` 转发、`.dsh/lachesis-verification.json` 路径、“Allow this dsh tool action?” 文案改为调用适配器或通用表述。
+- supervisor 的 `prepareDshHome`、`OCG_GATEWAY_KEY` 转发、`.dsh/allmind-verification.json` 路径、“Allow this dsh tool action?” 文案改为调用适配器或通用表述。
 - 验收：runtime 30 项、server 22 项测试通过；fixture `acp-agent.mjs` 以「通用 ACP」与「dsh 配置」两种条目各跑一遍生命周期测试；真实 dsh 无模型预检仍 `ready: true`。
 
 ### B3 数据模型与界面

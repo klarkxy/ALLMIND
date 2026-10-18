@@ -2,7 +2,7 @@ import { cloneElement, useEffect, useMemo, useRef, useState, type FormEvent, typ
 import { Link, useLocation, useNavigate, useOutlet, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Folder, FolderGit2, LayoutGrid, List, Plus, Search, Settings2, SlidersHorizontal, X } from 'lucide-react'
-import { isConflict, issuesApi, profilesApi, projectsApi } from '@/api/client'
+import { isConflict, profilesApi, projectsApi } from '@/api/client'
 import { useEventStream } from '@/api/hooks'
 import type { CreateProjectInput, IssueListItem, Profile, Project, WorkspaceKind } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
@@ -20,6 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { BOARD_COLUMNS, columnForStatus } from '@/lib/board'
+import { useIssuePages } from '@/lib/useIssuePages'
 import { issueBoardMeta } from '@/lib/status'
 import { timeAgo } from '@/lib/time'
 import { cn, shortIssueId } from '@/lib/utils'
@@ -80,17 +81,11 @@ function IssuesWorkspace() {
   const statusFilter = useMemo(() => new Set(statusParam.split(',').filter(Boolean)), [statusParam])
   const showCancelled = params.get('cancelled') === '1'
 
-  const [issues, setIssues] = useState<IssueListItem[] | null>(null)
-  const [nextCursor, setNextCursor] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [error, setError] = useState<unknown>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [profiles, setProfiles] = useState<Profile[]>([])
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const requestId = useRef(0)
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -125,50 +120,17 @@ function IssuesWorkspace() {
   }
 
   // 单选时交给服务端过滤；多选/不选时拉全部再在本地过滤（保留 ?status= 语义）。
-  const status = statusFilter.size === 1 ? [...statusFilter][0] : ''
-
-  async function load(cursor?: string | null) {
-    const append = cursor != null
-    const token = append ? requestId.current : ++requestId.current
-    if (append) setLoadingMore(true)
-    else {
-      setLoading(true)
-      setError(null)
-    }
-    try {
-      const page = await issuesApi.list({
-        projectId: projectId || undefined,
-        status: status || undefined,
-        cursor: cursor ?? null,
-      })
-      if (token !== requestId.current) return
-      setIssues((prev) => (append && prev ? [...prev, ...page.items] : page.items))
-      setNextCursor(page.nextCursor)
-    } catch (err) {
-      if (token !== requestId.current) return
-      setError(err)
-    } finally {
-      if (token === requestId.current) {
-        setLoading(false)
-        setLoadingMore(false)
-      }
-    }
-  }
-
-  useEffect(() => {
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, status])
+  const status = statusFilter.size === 1 ? [...statusFilter][0] ?? '' : ''
+  const { issues, nextCursor, loading, loadingMore, error, refresh, loadMore } = useIssuePages(projectId, status)
 
   // 实时事件：新事件去抖刷新任务列表，让卡片在列之间平滑移动
   const stream = useEventStream(projectId || undefined, true)
   const lastSequence = stream.events.at(-1)?.sequence ?? null
   useEffect(() => {
     if (lastSequence === null) return
-    const timer = setTimeout(() => void load(), 250)
+    const timer = setTimeout(refresh, 250)
     return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastSequence])
+  }, [lastSequence, refresh])
 
   useEffect(() => {
     function onKey(event: globalThis.KeyboardEvent) {
@@ -259,8 +221,8 @@ function IssuesWorkspace() {
 
   return (
     <div className="board-screen">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-        <span className="text-[13px] font-semibold text-foreground">看板</span>
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+        <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-foreground">看板</span>
         {issues ? (
           <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-white/[0.08] px-1 text-[10px] font-medium text-muted-foreground">
             <AnimatedNumber value={visible?.length ?? 0} />
@@ -279,6 +241,7 @@ function IssuesWorkspace() {
                 <span className="flex items-center gap-1.5">
                   {project.kind === 'git' ? <FolderGit2 className="size-3.5" /> : <Folder className="size-3.5" />}
                   {project.name}
+                  {project.archivedAt !== null ? <span className="rounded bg-white/10 px-1 text-[10px] text-tertiary-foreground">已归档</span> : null}
                 </span>
               </SelectItem>
             ))}
@@ -377,7 +340,7 @@ function IssuesWorkspace() {
           />
         ) : (
           <>
-            {error ? <div className="px-4 pt-3"><ErrorBox error={error} onRetry={() => void load()} /></div> : null}
+            {error ? <div className="px-4 pt-3"><ErrorBox error={error} onRetry={refresh} /></div> : null}
             {loading ? (
               <LoadingBlock label="正在加载任务…" />
             ) : visible && visible.length > 0 ? (
@@ -472,7 +435,7 @@ function IssuesWorkspace() {
             )}
             {nextCursor && !loading ? (
               <div className="flex justify-center px-4 pb-4">
-                <Button variant="secondary" onClick={() => void load(nextCursor)} disabled={loadingMore}>
+                <Button variant="secondary" onClick={loadMore} disabled={loadingMore}>
                   {loadingMore ? '正在加载…' : '加载更多任务'}
                 </Button>
               </div>
@@ -681,7 +644,10 @@ function ProjectsDialog({
             <li key={project.id}>
               <div className="flex justify-between gap-2.5">
                 <strong>{project.name}</strong>
-                <span className="muted">{project.kind === 'git' ? 'Git 仓库' : '普通目录'}</span>
+                <span className="muted">
+                  {project.archivedAt !== null ? '已归档 · ' : ''}
+                  {project.kind === 'git' ? 'Git 仓库' : '普通目录'}
+                </span>
               </div>
               <div className="muted mono wrap-anywhere">
                 {project.rootPath}
@@ -715,7 +681,7 @@ function ProjectsDialog({
             <Input id="cp-branch" className="font-mono text-[12px]" value={targetBranch} onChange={(event) => setTargetBranch(event.target.value)} placeholder="main" />
           </Field>
         ) : null}
-        <Field label="验证命令（可选）" htmlFor="cp-verify" hint="仅记录为项目元数据，Lachesis 不会执行它。">
+        <Field label="验证命令（可选）" htmlFor="cp-verify" hint="仅记录为项目元数据，ALLMIND 不会执行它。">
           <Input id="cp-verify" className="font-mono text-[12px]" value={verifyCmd} onChange={(event) => setVerifyCmd(event.target.value)} placeholder="npm test" />
         </Field>
         {error ? <ErrorBox error={error} /> : null}

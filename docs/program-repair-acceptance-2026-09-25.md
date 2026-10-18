@@ -1,4 +1,4 @@
-# Lachesis 程序修复验收记录
+# ALLMIND 程序修复验收记录
 
 日期：2026-09-25（Asia/Shanghai）。范围：先修复程序，再另行安排真实模型演练。
 
@@ -54,11 +54,11 @@
 - **Windows 环境兼容性未解决。** 当前执行令牌下的 dsh 写授权仍被拒绝。后续必须在拟运行服务的实际身份和目录下通过真实 readiness，再进行模型施工。此次未降低沙箱保护或改动系统 ACL。
 - **历史崩溃不自动解锁。** 没有持久化执行范围退出证明的旧 Run 保持 `recovery_required`；仅重启服务不是退出证明。已确认退出的失败或取消 Run 可以使用本次交付的检查点接续。
 - **演练仍需重新设计。** 原编号串行依赖和逐张等待的驱动未在此次变更中重跑或替换。重跑前应按实际代码依赖划分可并行工单，再验证真实模型的并发区间和最终组合成果。
-- **原运行数据未修改。** 原数据库 `.lachesis/reading-ledger-real-run/data/lachesis.sqlite` 保持 46 个 Run；最后事件为序号 9694、`application.updated`、`2026-09-24T12:08:13.923Z`。没有用新服务启动或迁移该数据库。
+- **原运行数据未修改。** 原数据库 `.allmind/reading-ledger-real-run/data/allmind.sqlite` 保持 46 个 Run；最后事件为序号 9694、`application.updated`、`2026-09-24T12:08:13.923Z`。没有用新服务启动或迁移该数据库。
 
 ## 变更和施工记录
 
-源代码修改前保留了 138 个文件及 SHA-256 清单：`.lachesis/program-repair-20260924/baseline/manifest.json`。当前差异清单为 `.lachesis/program-repair-20260924/changes.json`。工作区没有 Git 元数据；此次未提交或发布。
+源代码修改前保留了 138 个文件及 SHA-256 清单：`.allmind/program-repair-20260924/baseline/manifest.json`。当前差异清单为 `.allmind/program-repair-20260924/changes.json`。工作区没有 Git 元数据；此次未提交或发布。
 
 Cursor 的四个独立施工请求均因连接超时或重置未交付代码，后续由原生工作 Agent 与主 Agent 完成、集成和验收。未把 Cursor 的结束状态计作施工成功。
 

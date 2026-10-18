@@ -9,7 +9,7 @@ import { DEFAULT_HARNESS_ID, MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION
 import { openTemp, operator, profileInput } from './helpers.ts'
 
 function v2Database(t: { after: (fn: () => void) => void }): string {
-  const dir = mkdtempSync(join(tmpdir(), 'lachesis-v2-'))
+  const dir = mkdtempSync(join(tmpdir(), 'allmind-v2-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const databasePath = join(dir, 'domain.sqlite')
   const db = new DatabaseSync(databasePath)
@@ -159,12 +159,12 @@ test('updateProfile keeps config_json in step with the ACP fields', (t) => {
   const profile = domain.createProfile(operator, { ...profileInput(), reasoningEffort: 'low' })
   assert.deepEqual(JSON.parse(profile.configJson), { providerRef: 'deepseek', modelId: 'v3', reasoningEffort: 'low' })
 
-  const renamed = domain.updateProfile(operator, profile.id, { name: 'Renamed' }, profile.revision)
+  const renamed = domain.updateProfile(operator, profile.id, { name: 'Renamed' }, { revision: profile.revision })
   assert.equal(renamed.name, 'Renamed')
   assert.equal(renamed.revision, profile.revision)
   assert.deepEqual(JSON.parse(renamed.configJson), { providerRef: 'deepseek', modelId: 'v3', reasoningEffort: 'low' })
 
-  const changed = domain.updateProfile(operator, profile.id, { modelId: 'v4', reasoningEffort: null }, renamed.revision)
+  const changed = domain.updateProfile(operator, profile.id, { modelId: 'v4', reasoningEffort: null }, { revision: renamed.revision })
   assert.equal(changed.revision, renamed.revision + 1)
   assert.deepEqual(JSON.parse(changed.configJson), { providerRef: 'deepseek', modelId: 'v4', reasoningEffort: null })
   assert.equal(domain.getProfile(profile.id).modelId, 'v4')
@@ -178,19 +178,19 @@ test('updateProfile can switch a profile to another harness', (t) => {
   const profile = domain.createProfile(operator, profileInput())
   const switched = domain.updateProfile(operator, profile.id, {
     harnessId: 'aider-0.86', configJson: '{"model":"gpt-5-codex"}', providerRef: '', modelId: '',
-  }, profile.revision)
+  }, { revision: profile.revision })
   assert.equal(switched.harnessId, 'aider-0.86')
   assert.deepEqual(JSON.parse(switched.configJson), { model: 'gpt-5-codex' })
   assert.equal(switched.providerRef, '')
 
-  const disabled = domain.updateProfile(operator, profile.id, { disabled: true }, switched.revision)
+  const disabled = domain.updateProfile(operator, profile.id, { disabled: true }, { revision: switched.revision })
   assert.equal(disabled.revision, switched.revision)
   assert.equal(disabled.disabled, true)
   assert.deepEqual(JSON.parse(domain.getProfile(profile.id).configJson), { model: 'gpt-5-codex' })
 })
 
 test('V7 strips boundaryMode from the current profile config and leaves revisions untouched', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'lachesis-v6-'))
+  const dir = mkdtempSync(join(tmpdir(), 'allmind-v6-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const databasePath = join(dir, 'domain.sqlite')
   const db = new DatabaseSync(databasePath)

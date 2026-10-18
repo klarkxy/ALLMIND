@@ -16,7 +16,7 @@ export interface Config {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** The Run scheduler. */
-    'lachesis.scheduler': RunSupervisor
+    'allmind.scheduler': RunSupervisor
   }
 }
 
@@ -25,31 +25,31 @@ declare module '@deepseek-ai/cordis' {
  *
  * The scheduler knows nothing about dsh specifically: it receives a domain
  * service, the process-wide workspace and whichever harness executor the
- * composition provides, so replacing `lachesis.harness.dsh` with another
+ * composition provides, so replacing `allmind.harness.dsh` with another
  * implementation needs no change here. The dsh ACP adapter lives in
- * `@lachesis/plugin-runtime-dsh` and this package never imports it.
+ * `@allmind/plugin-runtime-dsh` and this package never imports it.
  */
-export class LachesisScheduler extends Service {
-  static inject: string[] = ['lachesis.domain', 'lachesis.workspace', 'lachesis.harness.dsh']
+export class AllmindScheduler extends Service {
+  static inject: string[] = ['allmind.domain', 'allmind.workspace', 'allmind.harness.dsh']
   static Config: z<Config> = z.object({
     dataRoot: z.string().required(),
     tickIntervalMs: z.number().default(1_000),
     autoStart: z.boolean().default(true),
   })
 
-  /** The supervisor this plugin owns and exposes as `lachesis.scheduler`. */
+  /** The supervisor this plugin owns and exposes as `allmind.scheduler`. */
   readonly supervisor: RunSupervisor
   private readonly autoStart: boolean
 
   constructor(ctx: Context, config: Config) {
-    super(ctx, 'lachesisScheduler')
+    super(ctx, 'allmindScheduler')
     this.autoStart = config.autoStart !== false
-    const domain = ctx.get('lachesis.domain')
-    const workspace = ctx.get('lachesis.workspace')
-    const harness = ctx.get('lachesis.harness.dsh')
-    if (!domain) throw new Error('lachesis.domain is unavailable')
-    if (!workspace) throw new Error('lachesis.workspace is unavailable')
-    if (!harness) throw new Error('lachesis.harness.dsh is unavailable')
+    const domain = ctx.get('allmind.domain')
+    const workspace = ctx.get('allmind.workspace')
+    const harness = ctx.get('allmind.harness.dsh')
+    if (!domain) throw new Error('allmind.domain is unavailable')
+    if (!workspace) throw new Error('allmind.workspace is unavailable')
+    if (!harness) throw new Error('allmind.harness.dsh is unavailable')
     this.supervisor = new RunSupervisor(
       domain,
       workspace,
@@ -57,13 +57,13 @@ export class LachesisScheduler extends Service {
       harness.executor,
       config.tickIntervalMs ?? 1_000,
     )
-    this.ctx.provide('lachesis.scheduler', this.supervisor)
+    this.ctx.provide('allmind.scheduler', this.supervisor)
   }
 
   [Service.init](): void {
     if (this.autoStart) this.supervisor.start()
-    this.ctx.effect(() => () => this.supervisor.stop(), 'lachesis.scheduler.stop')
+    this.ctx.effect(() => () => this.supervisor.stop(), 'allmind.scheduler.stop')
   }
 }
 
-export default LachesisScheduler
+export default AllmindScheduler

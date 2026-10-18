@@ -58,7 +58,7 @@ async function makeBoxLayout(prefix: string): Promise<{
 }
 
 test('private run env overrides profile and temp names under the provided home', async (t) => {
-  const layout = await makeExecutionLayout('lachesis-private-env-')
+  const layout = await makeExecutionLayout('allmind-private-env-')
   t.after(layout.cleanup)
   const env = await privateRunEnv({ dshHome: layout.home })
   assert.equal(env.DSH_HOME, resolve(layout.home))
@@ -92,7 +92,7 @@ test('the default ACP command is the pinned package runtime, never PATH dsh', ()
 })
 
 test('an explicit root is used as itself and a wider ancestor is refused', async (t) => {
-  const layout = await makeExecutionLayout('lachesis-explicit-root-')
+  const layout = await makeExecutionLayout('allmind-explicit-root-')
   t.after(layout.cleanup)
   const write = await resolveRunGrant({
     cwd: layout.cwd,
@@ -132,7 +132,7 @@ test('an explicit root is used as itself and a wider ancestor is refused', async
 })
 
 test('omitted sandbox keeps the common-ancestor fallback for custom fixtures', async (t) => {
-  const workspace = await makeWorkspace('lachesis-legacy-root-')
+  const workspace = await makeWorkspace('allmind-legacy-root-')
   t.after(workspace.cleanup)
   const grant = await resolveRunGrant(workspace)
   assert.equal(grant.explicit, false)
@@ -140,7 +140,7 @@ test('omitted sandbox keeps the common-ancestor fallback for custom fixtures', a
 })
 
 test('an explicit temp sibling stays outside the cwd and home grant', async (t) => {
-  const layout = await makeBoxLayout('lachesis-box-')
+  const layout = await makeBoxLayout('allmind-box-')
   t.after(layout.cleanup)
   const sandbox = {
     mode: 'workspace-write' as const,
@@ -190,8 +190,8 @@ test('an explicit temp sibling stays outside the cwd and home grant', async (t) 
 
 test('agentless windows temp maps onto the private base and sessionful argv is refused', () => {
   const prefix = pinnedWindowsAclPrefix()
-  const box = join(tmpdir(), 'lachesis-map-box')
-  const temp = join(tmpdir(), 'lachesis-map-tmp')
+  const box = join(tmpdir(), 'allmind-map-box')
+  const temp = join(tmpdir(), 'allmind-map-tmp')
   const policy = { mode: 'workspace-write' as const, workspaceRoot: box }
   const command = ['node', 'agent.mjs']
   const mapped = mapAgentlessWindowsTemp(
@@ -223,17 +223,17 @@ test('the pinned command rejects a missing workspaceRoot before spawn', async (t
   const executor = createDshAcpExecutor({ bindProcessExit: false })
   t.after(() => executor.closeAll())
   await assert.rejects(() => executor.start({
-    cwd: join(tmpdir(), 'lachesis-unrooted-cwd'),
-    dshHome: join(tmpdir(), 'lachesis-unrooted-home'),
+    cwd: join(tmpdir(), 'allmind-unrooted-cwd'),
+    dshHome: join(tmpdir(), 'allmind-unrooted-home'),
     provider: 'p',
     model: 'm',
   }), /explicit workspaceRoot/)
 })
 
 test('a linked sandbox root is refused', async (t) => {
-  const layout = await makeExecutionLayout('lachesis-linked-root-')
+  const layout = await makeExecutionLayout('allmind-linked-root-')
   t.after(layout.cleanup)
-  const linked = join(tmpdir(), `lachesis-link-${Date.now()}`)
+  const linked = join(tmpdir(), `allmind-link-${Date.now()}`)
   try {
     await symlink(layout.root, linked, process.platform === 'win32' ? 'junction' : 'dir')
   } catch (error) {
@@ -270,7 +270,7 @@ test('policy support accepts read-only and workspace-write and refuses full isol
 })
 
 test('unsupported policies and a widened root never spawn', async (t) => {
-  const layout = await makeExecutionLayout('lachesis-no-spawn-')
+  const layout = await makeExecutionLayout('allmind-no-spawn-')
   t.after(layout.cleanup)
   const cases = [
     // Read-only is allowed by policy, but this root does not contain the Run
@@ -302,7 +302,7 @@ test('unsupported policies and a widened root never spawn', async (t) => {
 })
 
 test('spawn env overrides ambient profile names and keeps the explicit root', async (t) => {
-  const layout = await makeExecutionLayout('lachesis-spawn-env-')
+  const layout = await makeExecutionLayout('allmind-spawn-env-')
   t.after(layout.cleanup)
   let env: NodeJS.ProcessEnv | undefined
   const run = new AcpRun({
@@ -348,7 +348,7 @@ test('spawn env overrides ambient profile names and keeps the explicit root', as
 })
 
 test('a trusted-transport child uses the private home and temp sibling', { timeout: 45_000 }, async (t) => {
-  const layout = await makeBoxLayout('lachesis-private-child-')
+  const layout = await makeBoxLayout('allmind-private-child-')
   t.after(layout.cleanup)
   const executor = createDshAcpExecutor({ bindProcessExit: false })
   t.after(() => executor.closeAll())

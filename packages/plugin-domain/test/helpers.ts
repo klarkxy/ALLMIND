@@ -11,7 +11,7 @@ export const workerA: Actor = { kind: 'worker', id: 'worker-a' }
 export const workerB: Actor = { kind: 'worker', id: 'worker-b' }
 
 export function openTemp(t: TestContext, recoverInterrupted = true): { domain: DomainService; databasePath: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'lachesis-domain-'))
+  const dir = mkdtempSync(join(tmpdir(), 'allmind-domain-'))
   const databasePath = join(dir, 'domain.sqlite')
   const domain = openDomain({ databasePath, recoverInterrupted })
   t.after(() => {
@@ -30,7 +30,7 @@ export function openTemp(t: TestContext, recoverInterrupted = true): { domain: D
 }
 
 export function projectInput(name = 'Demo'): CreateProjectInput {
-  return { name, kind: 'files', rootPath: 'C:/tmp/lachesis-demo', targetBranch: 'main' }
+  return { name, kind: 'files', rootPath: 'C:/tmp/allmind-demo', targetBranch: 'main' }
 }
 
 export function profileInput(name = 'Builder'): CreateProfileInput {

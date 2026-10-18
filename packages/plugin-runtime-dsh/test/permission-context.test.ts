@@ -27,8 +27,61 @@ test('tool call tracker remembers the latest non-null context per toolCallId', (
   assert.deepEqual(tracker.merge({ toolCallId: 'a', locations: [{ path: '/p/c.ts' }] }).locations, ['/p/c.ts'])
 })
 
+test('kimi-style cumulative content updates expose a complete argument object', () => {
+  const tracker = new ToolCallTracker()
+  // Kimi Code: tool_call with an empty text block, then tool_call_update
+  // notifications whose text is the cumulative argument JSON.
+  tracker.observe({ sessionUpdate: 'tool_call', toolCallId: 'k', kind: 'edit', title: 'Write',
+    content: [{ type: 'content', content: { type: 'text', text: '' } }] })
+  for (const text of ['{"path": "', '{"path": "deliver',
+    '{"path": "deliverable/scope-ok.txt", "content": "ok"}']) {
+    tracker.observe({ sessionUpdate: 'tool_call_update', toolCallId: 'k',
+      content: [{ type: 'content', content: { type: 'text', text } }] })
+  }
+  const merged = tracker.merge({ toolCallId: 'k' })
+  assert.equal(merged.kind, 'edit')
+  assert.equal(merged.rawInput, undefined, 'streamed content must not overwrite rawInput')
+  assert.deepEqual(merged.argumentsFromContent, { path: 'deliverable/scope-ok.txt', content: 'ok' })
+  // The latest update replaces earlier content, so only the complete tail parses.
+  tracker.observe({ sessionUpdate: 'tool_call_update', toolCallId: 'k',
+    content: [{ type: 'content', content: { type: 'text', text: '{"path": "truncated' } }] })
+  assert.equal(tracker.merge({ toolCallId: 'k' }).argumentsFromContent, undefined)
+})
+
+test('partial JSON and non-object text never become argumentsFromContent', () => {
+  const tracker = new ToolCallTracker()
+  tracker.observe({ sessionUpdate: 'tool_call_update', toolCallId: 'p',
+    content: [{ type: 'content', content: { type: 'text', text: '{"path": "deliverable/x.txt"' } }] })
+  assert.equal(tracker.merge({ toolCallId: 'p' }).argumentsFromContent, undefined)
+  tracker.observe({ sessionUpdate: 'tool_call_update', toolCallId: 'p',
+    content: [{ type: 'content', content: { type: 'text', text: '["an array"]' } }] })
+  assert.equal(tracker.merge({ toolCallId: 'p' }).argumentsFromContent, undefined)
+  tracker.observe({ sessionUpdate: 'tool_call_update', toolCallId: 'p',
+    content: [{ type: 'content', content: { type: 'text', text: 'writing the file at path=x' } }] })
+  assert.equal(tracker.merge({ toolCallId: 'p' }).argumentsFromContent, undefined)
+})
+
+test('diff content entries expose diffPaths and structured rawInput suppresses content mining', () => {
+  const tracker = new ToolCallTracker()
+  tracker.observe({ sessionUpdate: 'tool_call_update', toolCallId: 'd', content: [
+    { type: 'diff', path: 'src/a.ts', oldText: 'x', newText: 'y' },
+    { type: 'diff', path: 'src/b.ts', newText: 'z' },
+    { type: 'diff', path: '' },
+    { type: 'content', content: { type: 'text', text: '{"path": "src/c.ts"}' } },
+  ] })
+  const merged = tracker.merge({ toolCallId: 'd' })
+  assert.deepEqual(merged.diffPaths, ['src/a.ts', 'src/b.ts'])
+  assert.deepEqual(merged.argumentsFromContent, { path: 'src/c.ts' })
+  // Once rawInput exists, content-derived evidence is not consulted at all.
+  tracker.observe({ sessionUpdate: 'tool_call_update', toolCallId: 'd', rawInput: { path: 'raw.ts' } })
+  const withRaw = tracker.merge({ toolCallId: 'd' })
+  assert.deepEqual(withRaw.rawInput, { path: 'raw.ts' })
+  assert.equal(withRaw.argumentsFromContent, undefined)
+  assert.equal(withRaw.diffPaths, undefined)
+})
+
 test('a tool_call notification supplies the permission event context the request omits', { timeout: 20_000 }, async (t) => {
-  const workspace = await makeWorkspace('lachesis-perm-ctx-')
+  const workspace = await makeWorkspace('allmind-perm-ctx-')
   t.after(workspace.cleanup)
   await withExecutor(async (executor) => {
     const handle = await executor.start({

@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 type LimitsDraft = Pick<SchedulerSettings, 'globalMaxActive' | 'profileLimits' | 'providerLimits'>
 
 const reasonNames: Record<DispatchReason, string> = {
-  ready: '可以开始', dependency: '还在等依赖写入项目', paused: '项目已暂停接单', environment: '环境检查未通过',
+  ready: '可以开始', dependency: '还在等依赖写入项目', paused: '项目已暂停接单', archived: '项目已归档', environment: '环境检查未通过',
   global_capacity: '同时执行已达上限', storage_capacity: '存储空间不足', profile_capacity: '这份执行配置已达上限', provider_capacity: '供应商已达上限',
   profile_unavailable: '执行配置不可用', scope_busy: '文件范围正被占用', running: '执行中',
   needs_input: '等待回答', review: '等待验收', awaiting_applied: '等待标记已应用', complete: '已完成',

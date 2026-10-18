@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import type { DomainService } from '@lachesis/plugin-domain'
-import type { DshAcpExecutor, RunHandle, RunSpec } from '@lachesis/plugin-runtime-dsh'
-import type { LachesisHarnessDsh } from '@lachesis/plugin-runtime-dsh/plugin'
-import { Workspace } from '@lachesis/plugin-workspace'
+import type { DomainService } from '@allmind/plugin-domain'
+import type { DshAcpExecutor, RunHandle, RunSpec } from '@allmind/plugin-runtime-dsh'
+import type { AllmindHarnessDsh } from '@allmind/plugin-runtime-dsh/plugin'
+import { Workspace } from '@allmind/plugin-workspace'
 import { MemoryReservationBackend } from '../../plugin-workspace/src/ledger.ts'
-import LachesisScheduler from '../src/plugin.ts'
+import AllmindScheduler from '../src/plugin.ts'
 import { RunSupervisor } from '../src/supervisor.ts'
 
 /** No queued issues; exercise Cordis injection without a model or database. */
@@ -45,7 +45,7 @@ function probeHandle(spec: RunSpec): RunHandle {
 }
 
 test('the scheduler runs on the injected workspace and the injected harness executor', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-scheduler-plugin-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-scheduler-plugin-'))
   const workspace = new Workspace({ storeRoot: join(root, 'artifacts') })
   const started: string[] = []
   const executor: DshAcpExecutor = {
@@ -54,13 +54,13 @@ test('the scheduler runs on the injected workspace and the injected harness exec
   }
   const ctx = new Context()
   try {
-    ctx.provide('lachesis.domain', domain)
-    ctx.provide('lachesis.workspace', workspace)
-    ctx.provide('lachesis.harness.dsh', { executor } as LachesisHarnessDsh)
-    await ctx.plugin(LachesisScheduler, { dataRoot: root })
+    ctx.provide('allmind.domain', domain)
+    ctx.provide('allmind.workspace', workspace)
+    ctx.provide('allmind.harness.dsh', { executor } as AllmindHarnessDsh)
+    await ctx.plugin(AllmindScheduler, { dataRoot: root })
 
-    const scheduler = ctx.get('lachesis.scheduler')
-    assert.ok(scheduler instanceof RunSupervisor, 'lachesis.scheduler must be a RunSupervisor')
+    const scheduler = ctx.get('allmind.scheduler')
+    assert.ok(scheduler instanceof RunSupervisor, 'allmind.scheduler must be a RunSupervisor')
     // The project target lock is held in memory, so a second Workspace over the
     // same store root would silently stop excluding this one.
     assert.equal(scheduler.workspace, workspace, 'the scheduler must run on the injected workspace')
@@ -75,21 +75,21 @@ test('the scheduler runs on the injected workspace and the injected harness exec
 })
 
 test('the scheduler stays pending until every injected service is provided', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-scheduler-pending-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-scheduler-pending-'))
   const ctx = new Context()
   try {
-    ctx.provide('lachesis.domain', domain)
-    ctx.provide('lachesis.harness.dsh', {
+    ctx.provide('allmind.domain', domain)
+    ctx.provide('allmind.harness.dsh', {
       executor: { async start() { throw new Error('unused') }, async closeAll() {} },
-    } as LachesisHarnessDsh)
-    const loading = ctx.plugin(LachesisScheduler, { dataRoot: root })
+    } as AllmindHarnessDsh)
+    const loading = ctx.plugin(AllmindScheduler, { dataRoot: root })
     await new Promise((done) => setTimeout(done, 50))
     // Claiming Issues before the workspace exists would bypass the target lock.
-    assert.equal(ctx.get('lachesis.scheduler'), undefined, 'no scheduler without lachesis.workspace')
+    assert.equal(ctx.get('allmind.scheduler'), undefined, 'no scheduler without allmind.workspace')
 
-    ctx.provide('lachesis.workspace', new Workspace({ storeRoot: join(root, 'artifacts') }))
+    ctx.provide('allmind.workspace', new Workspace({ storeRoot: join(root, 'artifacts') }))
     await loading
-    assert.ok(ctx.get('lachesis.scheduler') instanceof RunSupervisor)
+    assert.ok(ctx.get('allmind.scheduler') instanceof RunSupervisor)
   } finally {
     await ctx.fiber.dispose()
     await rm(root, { recursive: true, force: true })
@@ -97,17 +97,17 @@ test('the scheduler stays pending until every injected service is provided', asy
 })
 
 test('HTTP composition can bind worker access before queued-work admission', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-scheduler-start-order-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-scheduler-start-order-'))
   const ctx = new Context()
   let claims = 0
   try {
-    ctx.provide('lachesis.domain', { ...domain, claimNextReadyIssue: () => { claims++; return null } } as unknown as DomainService)
-    ctx.provide('lachesis.workspace', new Workspace({ storeRoot: join(root, 'artifacts') }))
-    ctx.provide('lachesis.harness.dsh', { executor: { async start() { throw new Error('unused') }, async closeAll() {} } } as LachesisHarnessDsh)
-    await ctx.plugin(LachesisScheduler, { dataRoot: root, autoStart: false, tickIntervalMs: 10 })
+    ctx.provide('allmind.domain', { ...domain, claimNextReadyIssue: () => { claims++; return null } } as unknown as DomainService)
+    ctx.provide('allmind.workspace', new Workspace({ storeRoot: join(root, 'artifacts') }))
+    ctx.provide('allmind.harness.dsh', { executor: { async start() { throw new Error('unused') }, async closeAll() {} } } as AllmindHarnessDsh)
+    await ctx.plugin(AllmindScheduler, { dataRoot: root, autoStart: false, tickIntervalMs: 10 })
     await new Promise((resolve) => setTimeout(resolve, 40))
     assert.equal(claims, 0, 'initializing the scheduler must not claim queued tickets before HTTP binds access')
-    const scheduler = ctx.get('lachesis.scheduler')!
+    const scheduler = ctx.get('allmind.scheduler')!
     scheduler.setWorkerReadAccess(() => ({ baseUrl: 'http://127.0.0.1:47831', token: 'fixture', revoke() {} }))
     scheduler.start()
     await new Promise((resolve) => setTimeout(resolve, 40))

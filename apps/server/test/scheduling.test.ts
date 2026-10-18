@@ -4,9 +4,9 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { Issue, Profile, Project, ProjectDispatchState, SchedulerSnapshot, RunCheckpoint } from '@lachesis/contracts'
-import type { DshAcpExecutor, RunHandle, RunOutcome, RunSpec } from '@lachesis/plugin-runtime-dsh'
-import { LachesisApplication } from '../src/application.ts'
+import type { Issue, Profile, Project, ProjectDispatchState, SchedulerSnapshot, RunCheckpoint } from '@allmind/contracts'
+import type { DshAcpExecutor, RunHandle, RunOutcome, RunSpec } from '@allmind/plugin-runtime-dsh'
+import { AllmindApplication } from '../src/application.ts'
 
 const actor = { kind: 'browser' as const, id: 'scheduler-test', projectIds: null, permissions: null }
 const deferred = <T>() => {
@@ -57,10 +57,10 @@ async function until(check: () => boolean, explanation: string) {
 }
 
 async function fixture(t: { after(fn: () => Promise<void>): void }, runtime = new ControlledRuntime()) {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-scheduling-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-scheduling-'))
   const projectRoot = join(root, 'target')
   await mkdir(projectRoot)
-  const app = await LachesisApplication.open(join(root, 'data'), runtime)
+  const app = await AllmindApplication.open(join(root, 'data'), runtime)
   t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }) })
   const invoke = (operation: string, input: Record<string, unknown> = {}) =>
     app.invoke(operation, input, { actor, idempotencyKey: randomUUID() })
@@ -136,7 +136,7 @@ test('failed run preserves a stopped checkpoint, which resumes explicitly withou
   await f.invoke('issue.resume', { issueId: issue.id, checkpointId: checkpoint.id,
     expectedIssueVersion: f.app.domain.getIssue(issue.id).version })
   await until(() => runtime.starts.length === 2, 'checkpoint resume did not start a new run')
-  const handoff = JSON.parse(await readFile(join(runtime.starts[1]!.spec.cwd, '.lachesis-refs/.context/handoff.json'), 'utf8'))
+  const handoff = JSON.parse(await readFile(join(runtime.starts[1]!.spec.cwd, '.allmind-refs/.context/handoff.json'), 'utf8'))
   assert.equal(handoff.sourceCheckpoint.id, checkpoint.id)
   assert.equal(handoff.sourceDelivery, null, 'an unfinished checkpoint must not be represented as a frozen delivery')
   const resumed = f.app.domain.getRun(f.app.domain.getIssue(issue.id).currentRunId!).run

@@ -7,6 +7,35 @@
  * env merges, so ambient copies cannot leak through either.
  */
 
+/**
+ * Model credentials the subprocess scrub would otherwise drop. Explicit on the
+ * spawn spec, so they survive `KEY|TOKEN|PASSWORD|SECRET` removal. Publishing,
+ * cloud, and VCS names stay off this list.
+ */
+const MODEL_CREDENTIAL_ENV_NAMES = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'CODEX_API_KEY',
+  'CURSOR_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GROK_API_KEY',
+  'GROK_CODE_XAI_API_KEY',
+  'KIMI_API_KEY',
+  'KIMI_MODEL_API_KEY',
+  'MINIMAX_API_KEY',
+  'MOONSHOT_API_KEY',
+  'OCG_GATEWAY_KEY',
+  'OPENAI_API_KEY',
+  'OPENROUTER_API_KEY',
+  'OPENCODE_API_KEY',
+  'XAI_API_KEY',
+  'ZAI_API_KEY',
+  'ZHIPU_API_KEY',
+] as const
+
 const STRIPPED_ENV_NAMES = [
   'GITHUB_TOKEN',
   'GH_TOKEN',
@@ -38,9 +67,27 @@ const STRIPPED_ENV_NAMES = [
   'SSH_AUTH_SOCK',
 ] as const
 
+function canonical(name: string): string {
+  return process.platform === 'win32' ? name.toUpperCase() : name
+}
+
 function stripped(name: string): boolean {
-  const probe = process.platform === 'win32' ? name.toUpperCase() : name
-  return (STRIPPED_ENV_NAMES as readonly string[]).includes(probe)
+  return (STRIPPED_ENV_NAMES as readonly string[]).includes(canonical(name))
+}
+
+/**
+ * Copies allowlisted model credentials from `ambient` onto `env`. A name
+ * already present, including an `undefined` tombstone, is an explicit override
+ * and is left alone. Stripped publishing and cloud names are never copied.
+ */
+export function preserveModelCredentialEnv(env: NodeJS.ProcessEnv, ambient: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const present = new Set(Object.keys(env).map(canonical))
+  for (const name of MODEL_CREDENTIAL_ENV_NAMES) {
+    if (stripped(name) || present.has(canonical(name))) continue
+    const key = Object.keys(ambient).find(candidate => canonical(candidate) === canonical(name))
+    if (key !== undefined && ambient[key] !== undefined) env[name] = ambient[key]
+  }
+  return env
 }
 
 /**

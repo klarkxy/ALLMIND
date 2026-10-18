@@ -34,7 +34,7 @@ export async function prepareNativeSandboxDirectory(box: string, home: string, t
   const script = `
 $ErrorActionPreference = 'Stop'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
-foreach ($path in @($env:LACHESIS_PRIVATE_BOX, $env:LACHESIS_PRIVATE_TMP)) {
+foreach ($path in @($env:ALLMIND_PRIVATE_BOX, $env:ALLMIND_PRIVATE_TMP)) {
 $acl = Get-Acl -LiteralPath $path
 $owner = (New-Object Security.Principal.NTAccount($acl.Owner)).Translate([Security.Principal.SecurityIdentifier])
 if ($owner.Value -ne $identity.Value) { throw 'Private box must be owned by the current service identity' }
@@ -51,7 +51,7 @@ if (-not $found) { throw 'Private box caller ACL was not saved' }
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
       timeout: 30_000,
       windowsHide: true,
-      env: { ...process.env, LACHESIS_PRIVATE_BOX: root, LACHESIS_PRIVATE_TMP: temp,
+      env: { ...process.env, ALLMIND_PRIVATE_BOX: root, ALLMIND_PRIVATE_TMP: temp,
         HOME: privateHome, USERPROFILE: privateHome, DSH_HOME: privateHome,
         TEMP: temp, TMP: temp, TMPDIR: temp,
         PSModulePath: join(powershellRoot, 'Modules'),

@@ -39,8 +39,8 @@ Admission before claim:
 
 - `readDeliveryFile` reads `deliveries/<id>` and, when that directory is absent, `checkpoints/<id>`. The server's checkpoint file read can keep calling `readDeliveryFile`.
 - `readBaselineBytes(runId, posixPath)` for a shared files baseline. `baselinePath` is null on new files runs.
-- `serviceGitDir(projectRoot)` for the bare repo. `refs/lachesis/deliveries/<id>` and `refs/lachesis/bases/<commit>` live only there.
-- `saveCheckpoint({ runId, checkpointId, worker })` writes `checkpoints/<id>` and pins `refs/lachesis/checkpoints/<id>` for git. It does not delete execution or release the reservation.
+- `serviceGitDir(projectRoot)` for the bare repo. `refs/allmind/deliveries/<id>` and `refs/allmind/bases/<commit>` live only there.
+- `saveCheckpoint({ runId, checkpointId, worker })` writes `checkpoints/<id>` and pins `refs/allmind/checkpoints/<id>` for git. It does not delete execution or release the reservation.
 - `executionRoot` is public. `runWorkspacePath(runId)` is `execution/<runId>/box/work`.
 
 `PreparedWorkspace` adds optional `baselineId`, `executionPath`, `homePath`, `tmpPath`, `outputPath`.

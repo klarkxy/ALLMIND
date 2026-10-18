@@ -4,7 +4,7 @@
 
 ## 背景
 
-Lachesis 需要支持多 harness（DSH、Codex、Claude Code 等）的协调。现有开源多智能体框架（AutoGen、MetaGPT、CrewAI）已经很成熟，为什么不直接用？
+ALLMIND 需要支持多 harness（DSH、Codex、Claude Code 等）的协调。现有开源多智能体框架（AutoGen、MetaGPT、CrewAI）已经很成熟，为什么不直接用？
 
 ## 核心冲突：设计哲学相反
 
@@ -14,7 +14,7 @@ Lachesis 需要支持多 harness（DSH、Codex、Claude Code 等）的协调。�
 2. **人只在启动时定义任务，之后全自动**
 3. **失败了就整个流程重跑**
 
-### Lachesis 的需求
+### ALLMIND 的需求
 
 1. **人能随时接管、改方向**
 2. **失败后从检查点续跑，不是从头来**
@@ -23,7 +23,7 @@ Lachesis 需要支持多 harness（DSH、Codex、Claude Code 等）的协调。�
 
 这两种哲学**根本上矛盾**：
 - 框架要的是「把人排除在循环外」
-- Lachesis 要的是「失败能优雅降级、人能随时介入」
+- ALLMIND 要的是「失败能优雅降级、人能随时介入」
 
 ## 用框架会遇到的具体问题
 
@@ -39,13 +39,13 @@ Lachesis 需要支持多 harness（DSH、Codex、Claude Code 等）的协调。�
 **自己搓**：
 ```typescript
 // 子智能体主动上报检查点
-await lachesis.checkpoint(task.id, {
+await allmind.checkpoint(task.id, {
   stage: "wrote_tests",
   artifacts: ["tests/dashboard.rs"]
 })
 
 // 失败后从检查点续跑
-await lachesis.resume(task.id, { from: "wrote_tests" })
+await allmind.resume(task.id, { from: "wrote_tests" })
 ```
 
 ### 2. 人工介入要打破框架的控制流
@@ -60,13 +60,13 @@ await lachesis.resume(task.id, { from: "wrote_tests" })
 **自己搓**：
 ```typescript
 // 人随时能查状态
-const status = await lachesis.query(task.id)
+const status = await allmind.query(task.id)
 // 发现不对，暂停
-await lachesis.pause(task.id)
+await allmind.pause(task.id)
 // 人工调整代码/方向
 // ...
 // 继续
-await lachesis.resume(task.id)
+await allmind.resume(task.id)
 ```
 
 ### 3. 状态透明要绕开框架的封装
@@ -100,9 +100,9 @@ interface TaskStatus {
 - 必须「子 A → 调度器 → 子 B」，延迟高、调度器成瓶颈
 
 **自己搓**：
-- 主智能体 → 子智能体：走 Lachesis 调度
+- 主智能体 → 子智能体：走 ALLMIND 调度
 - 子智能体 ↔ 子智能体：走各 harness 原生能力（`mavis session send`、`dsh session send` 等）
-- Lachesis 只提供查询接口，不包办通信
+- ALLMIND 只提供查询接口，不包办通信
 
 ## 成本对比
 
@@ -145,7 +145,7 @@ interface TaskStatus {
 
 那现有框架 **会成为障碍**，因为它们的设计哲学就是「把人排除在循环外」。
 
-## Lachesis 的选择
+## ALLMIND 的选择
 
 **自己搓，但分阶段验证**：
 
@@ -176,15 +176,15 @@ interface TaskStatus {
 **不用现有框架，自己搓协调层。**
 
 理由：
-1. **现有框架的设计哲学和 Lachesis 的需求相反**（它们要全自动，Lachesis 要能随时人工介入）
-2. **Lachesis 要的核心能力（检查点、续跑、透明状态）都不是框架提供的**
+1. **现有框架的设计哲学和 ALLMIND 的需求相反**（它们要全自动，ALLMIND 要能随时人工介入）
+2. **ALLMIND 要的核心能力（检查点、续跑、透明状态）都不是框架提供的**
 3. **从零搓的成本没那么高**，1000 行代码就能跑通核心逻辑
 4. **完全控制架构**，后续加新能力不用和框架抽象对抗
 
-如果只是要 **「快速糊一个多 agent demo」**，那用 AutoGen 省事；但 Lachesis 要的不是 demo，而是一个 **「能用在真实场景、失败能恢复、人能介入」** 的系统——那就别被框架绑住。
+如果只是要 **「快速糊一个多 agent demo」**，那用 AutoGen 省事；但 ALLMIND 要的不是 demo，而是一个 **「能用在真实场景、失败能恢复、人能介入」** 的系统——那就别被框架绑住。
 
 ## 参考
 
-- `orchestration-layer-design.md`：Lachesis 协调层架构设计
+- `orchestration-layer-design.md`：ALLMIND 协调层架构设计
 - `unattended-harness-survey-2026-10-01.md`：同类产品调研
 - 2026-10-01 讨论：多智能体协作的最佳路径

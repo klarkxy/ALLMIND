@@ -21,7 +21,7 @@ test('every built-in CLI dispatches with frozen defaults and its own capacity id
     assert.equal(snapshot.boundaryMode, 'trusted-host')
     assert.equal(snapshot.capacityKey, harness.agent)
     assert.deepEqual(snapshot.config.command, harness.command)
-    domain.updateProfile(operator, profile.id, { modelId: 'later-choice' }, profile.revision)
+    domain.updateProfile(operator, profile.id, { modelId: 'later-choice' }, { revision: profile.revision })
     assert.deepEqual(domain.getRun(claim.run.id).run.executionSnapshot, snapshot)
   }
 })

@@ -1,4 +1,4 @@
-import { getHarness } from '@lachesis/contracts'
+import { getHarness } from '@allmind/contracts'
 import { DEFAULT_HARNESS_ID } from './schema.ts'
 import { DomainError, ErrorCode } from './errors.ts'
 

@@ -8,12 +8,12 @@ import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { LachesisApplication } from '../src/application.ts'
-import LachesisServer from '../src/plugin.ts'
-import LachesisDomain from '@lachesis/plugin-domain/plugin'
-import LachesisWorkspace from '@lachesis/plugin-workspace/plugin'
-import LachesisHarnessDsh from '@lachesis/plugin-runtime-dsh/plugin'
-import LachesisScheduler from '@lachesis/plugin-scheduler/plugin'
+import { AllmindApplication } from '../src/application.ts'
+import AllmindServer from '../src/plugin.ts'
+import AllmindDomain from '@allmind/plugin-domain/plugin'
+import AllmindWorkspace from '@allmind/plugin-workspace/plugin'
+import AllmindHarnessDsh from '@allmind/plugin-runtime-dsh/plugin'
+import AllmindScheduler from '@allmind/plugin-scheduler/plugin'
 
 const contender = fileURLToPath(new URL('./instance-contender.mjs', import.meta.url))
 
@@ -39,9 +39,9 @@ async function contend(dataRoot: string): Promise<{ code: number | null; stdout:
 }
 
 test('a second process cannot open the same canonical data root or recover the first live Run', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-singleton-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-singleton-'))
   const dataRoot = join(root, 'data')
-  const app = await LachesisApplication.open(dataRoot)
+  const app = await AllmindApplication.open(dataRoot)
   try {
     const operator = { kind: 'operator' as const, id: 'operator' }
     const worker = { kind: 'worker' as const, id: 'worker' }
@@ -77,9 +77,9 @@ test('a second process cannot open the same canonical data root or recover the f
 })
 
 test('plugin initialization failure closes the database and releases the data-root lease', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'lachesis-start-fail-'))
+  const root = await mkdtemp(join(tmpdir(), 'allmind-start-fail-'))
   const dataRoot = join(root, 'data')
-  const seeded = await LachesisApplication.open(dataRoot)
+  const seeded = await AllmindApplication.open(dataRoot)
   await seeded.close()
   await writeFile(join(dataRoot, 'auth.json'), '{invalid')
   // The real plugin stack, so the lease and the database are owned by the same
@@ -90,11 +90,11 @@ test('plugin initialization failure closes the database and releases the data-ro
       register: () => () => {},
       registerFallback: () => () => {},
     })
-    await ctx.plugin(LachesisHarnessDsh, {})
-    await ctx.plugin(LachesisDomain, { dataRoot })
-    await ctx.plugin(LachesisWorkspace, { dataRoot })
-    await ctx.plugin(LachesisScheduler, { dataRoot })
-    await assert.rejects(async () => { await ctx.plugin(LachesisServer, { staticRoot: root }) },
+    await ctx.plugin(AllmindHarnessDsh, {})
+    await ctx.plugin(AllmindDomain, { dataRoot })
+    await ctx.plugin(AllmindWorkspace, { dataRoot })
+    await ctx.plugin(AllmindScheduler, { dataRoot })
+    await assert.rejects(async () => { await ctx.plugin(AllmindServer, { staticRoot: root }) },
       (error: unknown) => error instanceof SyntaxError)
     const afterFailure = await contend(dataRoot)
     assert.equal(afterFailure.code, 0, afterFailure.stderr)

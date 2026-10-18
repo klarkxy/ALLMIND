@@ -1,9 +1,9 @@
 {
-  "name": "@lachesis/base",
+  "name": "@allmind/base",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "The Lachesis base bundle: the plugin composition a Lachesis service runs, as a dsh profile bundle",
+  "description": "The ALLMIND base bundle: the plugin composition a ALLMIND service runs, as a dsh profile bundle",
   "exports": {
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
@@ -21,10 +21,10 @@
   },
   "dependencies": {
     "@deepseek-ai/cordis": "~4.0.4",
-    "@lachesis/plugin-domain": "workspace:*",
-    "@lachesis/plugin-runtime-dsh": "workspace:*",
-    "@lachesis/plugin-scheduler": "workspace:*",
-    "@lachesis/plugin-workspace": "workspace:*",
-    "@lachesis/server": "workspace:*"
+    "@allmind/plugin-domain": "workspace:*",
+    "@allmind/plugin-runtime-dsh": "workspace:*",
+    "@allmind/plugin-scheduler": "workspace:*",
+    "@allmind/plugin-workspace": "workspace:*",
+    "@allmind/server": "workspace:*"
   }
 }

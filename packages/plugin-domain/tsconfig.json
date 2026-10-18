@@ -7,7 +7,7 @@
     "rewriteRelativeImportExtensions": true,
     "types": ["node"],
     "paths": {
-      "@lachesis/contracts": ["../contracts/dist/index.d.ts"]
+      "@allmind/contracts": ["../contracts/dist/index.d.ts"]
     }
   },
   "include": ["src/**/*.ts"]

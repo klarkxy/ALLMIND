@@ -1,21 +1,21 @@
-# Lachesis 协调层架构设计
+# ALLMIND 协调层架构设计
 
 状态：草案，2026-10-01。基于当日关于多智能体协作、agent-bridge 问题和同类产品调研的讨论。
 
 ## 核心定位
 
-**Lachesis 是多 harness 的协调层，不是又一个多智能体框架。**
+**ALLMIND 是多 harness 的协调层，不是又一个多智能体框架。**
 
 它负责子任务的**启动、监控、续跑**，但不包办通信、不重新实现工具、不强制所有消息都走中央路由。
 
 ## 与现有多智能体框架的区别
 
-| 维度 | 普通框架（AutoGen/MetaGPT） | Lachesis 协调层 |
+| 维度 | 普通框架（AutoGen/MetaGPT） | ALLMIND 协调层 |
 |------|---------------------------|----------------|
 | **状态可见性** | 框架内部状态，外部不可见 | 每个检查点落盘，主智能体和人都能查 |
 | **中途接管** | 不支持，要么等完要么重来 | 任何检查点都能暂停、人工调整、继续 |
 | **失败处理** | 整个流程失败，从头重跑 | 从最近检查点续跑，只损失一个里程碑 |
-| **agent 间通信** | 必须绕中央调度器 | 查询走 Lachesis，通信走各 harness 原生能力 |
+| **agent 间通信** | 必须绕中央调度器 | 查询走 ALLMIND，通信走各 harness 原生能力 |
 | **编排者角色** | 单点、全知全能、挂了就全废 | 轻量、只读状态 + 做决策，挂了换一个继续 |
 
 ## 核心问题：当前架构的痛点
@@ -40,7 +40,7 @@
 
 ```typescript
 // 主智能体发起子任务
-const task = await lachesis.dispatch({
+const task = await allmind.dispatch({
   harness: "dsh",  // 或 "codex" / "claude" 等
   agent: "worker",
   prompt: "...",
@@ -49,90 +49,90 @@ const task = await lachesis.dispatch({
 })
 
 // 主智能体能随时查状态
-const status = await lachesis.query(task.id)
+const status = await allmind.query(task.id)
 // 返回：{ stage: "compiling", lastCheckpoint: "...", alive: true }
 
-// 如果子任务死了，Lachesis 能检测到
+// 如果子任务死了，ALLMIND 能检测到
 if (status.alive === false && status.stage !== "done") {
   // 主智能体决定：重试 or 换个 harness or 人工介入
 }
 ```
 
 **关键点**：
-- Lachesis 不是"又一个 harness"，而是 **「harness 的调度器」**
+- ALLMIND 不是"又一个 harness"，而是 **「harness 的调度器」**
 - 每个 harness 保持自己的原生能力（DSH 用自己的工具、Codex 用自己的）
-- Lachesis 只负责 **「启动、查询、判活、清理」**
+- ALLMIND 只负责 **「启动、查询、判活、清理」**
 
 ### 2. 轻量的检查点机制
 
 ```typescript
 // 子智能体（通过 harness）主动上报检查点
-await lachesis.checkpoint(task.id, {
+await allmind.checkpoint(task.id, {
   stage: "wrote_tests",
   artifacts: ["tests/dashboard.rs"],
   canResumeFrom: true  // 这个检查点能续跑
 })
 ```
 
-**主智能体不用轮询**，Lachesis 会在子任务状态变化时（stage 切换、失败、完成）**主动通知**。
+**主智能体不用轮询**，ALLMIND 会在子任务状态变化时（stage 切换、失败、完成）**主动通知**。
 
 ### 3. 失败后的续跑策略
 
 ```typescript
 // 子任务失败后
-const lastCheckpoint = await lachesis.getLastCheckpoint(task.id)
+const lastCheckpoint = await allmind.getLastCheckpoint(task.id)
 
 if (lastCheckpoint.canResumeFrom) {
   // 从检查点续跑，不是从头来
-  await lachesis.resume(task.id, {
+  await allmind.resume(task.id, {
     from: lastCheckpoint.stage
   })
 } else {
   // 这个失败点续不了，重新派
-  await lachesis.dispatch({ ... })
+  await allmind.dispatch({ ... })
 }
 ```
 
 **实现上**：
 - 子智能体（通过 harness）把中间产物存在约定位置
-- 续跑时，Lachesis 告诉 harness「从这个检查点开始，前面的步骤跳过」
-- 如果 harness 不支持续跑，Lachesis 至少能 **「检测到失败 + 通知主智能体」**
+- 续跑时，ALLMIND 告诉 harness「从这个检查点开始，前面的步骤跳过」
+- 如果 harness 不支持续跑，ALLMIND 至少能 **「检测到失败 + 通知主智能体」**
 
 ### 4. 统一的查询接口，但不包办通信
 
-**Lachesis 应该是**：
+**ALLMIND 应该是**：
 - 提供查询 API
 - 子智能体之间的通信走各自 harness 的原生能力
 
 **比如**：
 - DSH 的 session 之间想通信？用 DSH 自己的 `dsh session send`
 - Codex 的 session 之间想通信？用 Codex 的 `mavis session send`
-- **Lachesis 只提供「主智能体 → 子智能体」的调度，不管「子智能体 ↔ 子智能体」的对等通信**
+- **ALLMIND 只提供「主智能体 → 子智能体」的调度，不管「子智能体 ↔ 子智能体」的对等通信**
 
-这样 Lachesis 的职责就清晰了：**「调度层」**，不是「通信中枢」。
+这样 ALLMIND 的职责就清晰了：**「调度层」**，不是「通信中枢」。
 
-## Lachesis 不应该做什么
+## ALLMIND 不应该做什么
 
 ### ❌ 不要成为「又一个 harness」
 - 不要自己实现工具（文件读写、命令执行、浏览器控制）
 - 让 DSH 用 DSH 的工具、Codex 用 Codex 的工具
 
 ### ❌ 不要包办所有通信
-- 主智能体 → 子智能体：Lachesis 管
+- 主智能体 → 子智能体：ALLMIND 管
 - 子智能体 ↔ 子智能体：各 harness 自己的能力
 - 这样就不用「开很多 MCP studio」（agent-bridge 的问题）
 
 ### ❌ 不要强制检查点格式
 - 有些 harness 可能支持细粒度检查点（每个函数写完就存一次）
 - 有些可能只支持粗粒度（整个模块写完才存）
-- Lachesis 只要求「能查到最近一个检查点」，不管它多细
+- ALLMIND 只要求「能查到最近一个检查点」，不管它多细
 
 ## 与 agent-bridge 的区别
 
-| 维度 | agent-bridge（现状） | Lachesis（新方向） |
+| 维度 | agent-bridge（现状） | ALLMIND（新方向） |
 |------|---------------------|------------------|
 | **定位** | 外部 CLI worker 的 MCP 包装 | 多 harness 的协调层 |
-| **通信** | 所有通信走 MCP（所以要开很多 studio） | 查询走 Lachesis，通信走各 harness 原生能力 |
+| **通信** | 所有通信走 MCP（所以要开很多 studio） | 查询走 ALLMIND，通信走各 harness 原生能力 |
 | **失败处理** | 子任务死了父不知道，傻等 | 主动检测失败 + 支持续跑 |
 | **检查点** | 无 | 有，且可选粒度 |
 | **harness 支持** | 只支持有 CLI 的（Grok、Kimi 等） | 任何有编程接口的 harness 都能接 |
@@ -148,7 +148,7 @@ if (lastCheckpoint.canResumeFrom) {
 
 ### 接入一个新 harness 的成本
 
-Lachesis 对 harness 的要求极简：
+ALLMIND 对 harness 的要求极简：
 
 ```typescript
 interface HarnessAdapter {
@@ -163,13 +163,13 @@ interface HarnessAdapter {
 }
 ```
 
-只要 harness 能提供这三个能力（或者两个，`resume` 是可选的），就能接入 Lachesis。
+只要 harness 能提供这三个能力（或者两个，`resume` 是可选的），就能接入 ALLMIND。
 
 **DSH、Codex、Cursor、Aider** 都已经有了类似的能力（启动 session、查 session 状态），所以接入成本不高。
 
 ## 实施优先级
 
-这个设计**不影响当前 Lachesis 的核心价值**（工单、冻结交付、验收、三方合并、显式 apply）。
+这个设计**不影响当前 ALLMIND 的核心价值**（工单、冻结交付、验收、三方合并、显式 apply）。
 
 **可以分阶段实施**：
 
@@ -211,7 +211,7 @@ interface HarnessAdapter {
 
 ### 不需要改
 
-- `@lachesis/workspace` 的准备、冻结、合并、应用
+- `@allmind/workspace` 的准备、冻结、合并、应用
 - Git 和普通目录的集成逻辑
 - MCP 和 HTTP API 契约
 

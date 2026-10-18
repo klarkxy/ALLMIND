@@ -14,6 +14,7 @@ import { ArtifactStore } from './store.ts'
 import { TargetLock } from './target-lock.ts'
 import type {
   DeliveryFileBytes,
+  FileChange,
   FreezeDeliveryInput,
   FrozenManifest,
   PrepareRunInput,
@@ -24,7 +25,7 @@ import type {
   WorkspaceOptions,
 } from './types.ts'
 import { snapshotTree } from './snapshot.ts'
-import { reviewDeliveryFile } from './review.ts'
+import { deliveryFileBaseline, reviewDeliveryFile } from './review.ts'
 import { assertWorkerStopped } from './worker.ts'
 
 export class Workspace {
@@ -114,6 +115,24 @@ export class Workspace {
     }
     const bytes = await this.store.getBlob(file.sha256)
     return { file, bytes }
+  }
+
+  /**
+   * Full read for the agent surface: deleted files return `bytes: null`
+   * instead of throwing, so callers can report the file kind.
+   */
+  async deliveryFile(deliveryId: string, path: string): Promise<{ file: FileChange; bytes: Uint8Array | null }> {
+    const manifest = await loadManifest(this.store, deliveryId)
+    const posix = assertRelativePosix('path', path)
+    const file = manifest.files.find((entry) => entry.path === posix)
+    if (!file) throw new WorkspaceError('not_found', `Delivery ${deliveryId} has no file ${posix}`)
+    if (file.kind === 'deleted' || !file.sha256) return { file, bytes: null }
+    return { file, bytes: await this.store.getBlob(file.sha256) }
+  }
+
+  /** sha256/size of the frozen pre-run baseline for a delivery file, when one exists. */
+  deliveryFileBaseline(deliveryId: string, path: string) {
+    return deliveryFileBaseline(this.store, this.gitBin, deliveryId, path)
   }
 
   reviewDeliveryFile(deliveryId: string, path: string) {

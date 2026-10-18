@@ -22,7 +22,7 @@ const handle = await executor.start({
   provider: 'mock-a',
   model: 'model-a',
   command: [process.execPath, fileURLToPath(new URL('./acp-agent.mjs', import.meta.url))],
-  env: { LACHESIS_FIXTURE_HANG: 'prompt' },
+  env: { ALLMIND_FIXTURE_HANG: 'prompt' },
 })
 void handle.send('hang until the parent crashes').catch(() => {})
 process.send?.({ ready: true, runnerPid, runnerEntry, processFacts: handle.processFacts })
