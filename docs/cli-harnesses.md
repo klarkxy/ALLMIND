@@ -1,6 +1,6 @@
 # CLI 执行器
 
-参照 [Agent Bridge 上游](https://github.com/Fei2411/Agent-Bridge/tree/5560e065f5aa7d7d5155cd17a28baa231208b7ed)，目录包含 11 个内置执行器。ALLMIND 直接使用 CLI 的 ACP 或流式协议，不依赖 Agent Bridge 服务或 MCP 管理接口。
+参照 [Agent Bridge 上游](https://github.com/Fei2411/Agent-Bridge/tree/5560e065f5aa7d7d5155cd17a28baa231208b7ed)，目录包含 12 个内置执行器。ALLMIND 直接使用 CLI 的 ACP 或流式协议，不依赖 Agent Bridge 服务或 MCP 管理接口。
 
 | 执行器 | 协议 | 默认启动命令 |
 | --- | --- | --- |

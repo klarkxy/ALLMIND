@@ -1,6 +1,6 @@
 # ADR 0002：ALLMIND 定位为可审查的 agent-bridge
 
-状态：采用，2026-10-12。取代 `why-allmind.md` 与 `2026-10-01-decision-allmind-minimal-system.md` 中的定位（二者移入 `archive/`）；修订施工包 D02「第一阶段只支持 dsh」、D03「沿用 dsh 插件式架构」，以及 ADR 0001 中「由操作者评价」。
+状态：采用，2026-10-12。取代「企业级自托管工单系统」定位（原文已移除，见 git 历史中的 `why-lachesis.md` 与 `2026-10-01-decision-lachesis-minimal-system.md`）；修订施工包 D02「第一阶段只支持 dsh」、D03「沿用 dsh 插件式架构」，以及 ADR 0001 中「由操作者评价」。
 
 ## 背景
 
